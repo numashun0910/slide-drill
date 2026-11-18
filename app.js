@@ -2,7 +2,7 @@ import { decks, loadSettings, saveSettings, clearSettings } from './db.js';
 import { MODELS, DENSITY, TR_LANGS, generate, testKey, manualPrompt, parseManualReply, costOf } from './generate.js';
 import { currentLang } from './i18n.js';
 import { PRICE, FREE_LIMITS, PRO_LIMITS, API_BASE, SERVER_MODEL, account, planOf, limitsOf, usesOwnKey, checkoutReady } from './service.js';
-import { initAccount, signIn, signOut, accessToken, usedToday, openBilling } from './account.js';
+import { initAccount, signIn, signOut, accessToken, usedToday, openBilling, pendingInvite } from './account.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -463,6 +463,7 @@ function updateGen() {
       <div class="gen-bar-row"><div class="bar"><i id="gen-bar"></i></div><b class="gen-pct" id="gen-pct" data-noi18n>0%</b></div>
       <p class="gen-live"><span class="gen-dot" aria-hidden="true"></span><span id="gen-step"></span><span class="gen-left" id="gen-left"></span></p>
       <p class="gen-stats" id="gen-stats"></p>
+      <p class="gen-away">☕ 待っていなくて大丈夫です。ほかのタブやアプリを使っていても作成は進みます。このページを閉じず、ネットにつないだままにして、あとで戻ってきてください。</p>
       <p class="hint">資料が多いと数分かかります。中止しても、それまでにできた問題は保存されます。</p>`;
     startGenTicker();
   }
@@ -593,6 +594,7 @@ async function renderAccount() {
   if (!account.user) {
     view.innerHTML = `
       <section class="page-head"><h1>ログイン</h1><p class="lede">メールアドレスを入れると、ログイン用のリンクが届きます。パスワードは要りません。</p></section>
+      ${pendingInvite() ? '<section class="panel"><p>🎟️ 招待コードを受け取りました。ログインすると Pro を無料で使えます。</p></section>' : ''}
       <section class="panel form">
         <label class="field"><span>メールアドレス</span><input id="login-email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com"></label>
         <div class="row-btns"><button type="button" class="btn" data-act="send-link">ログイン用のリンクを送る</button></div>
@@ -608,12 +610,15 @@ async function renderAccount() {
       <h2>ログイン中のアカウント</h2>
       <p data-noi18n>${esc(account.user.email || '')}</p>
       <p>いまのプラン：<b data-noi18n>${pro ? 'Pro' : 'Free'}</b></p>
-      ${pro ? `<p class="hint">カードの変更や解約は、下のボタンから Stripe の画面で行えます。解約しても、支払い済みの期間が終わるまで Pro を使えます。</p><div class="row-btns"><button type="button" class="btn ghost" data-act="billing" data-route="portal">支払いと解約の管理</button></div>`
+      ${account.inviteResult === 'ok' ? '<p>🎟️ 招待コードで Pro になりました。</p>' : account.inviteResult === 'bad' ? '<p class="hint">招待コードが正しくありませんでした。</p>' : ''}
+      ${pro && account.invited ? `<p class="hint">招待による Pro です（${esc(new Date(account.proUntil).toLocaleDateString('ja-JP'))} まで）。使ってみた感想をぜひ教えてください。</p>`
+        : pro ? `<p class="hint">カードの変更や解約は、下のボタンから Stripe の画面で行えます。解約しても、支払い済みの期間が終わるまで Pro を使えます。</p><div class="row-btns"><button type="button" class="btn ghost" data-act="billing" data-route="portal">支払いと解約の管理</button></div>`
         : `<p class="hint" id="used-today"></p><div class="row-btns"><a class="btn" href="#/plan">プランを見る</a></div>`}
     </section>
     <section class="panel">
       <div class="row-btns"><button type="button" class="btn ghost" data-act="sign-out">ログアウト</button></div>
     </section>`;
+  account.inviteResult = '';
   if (!pro) {
     const n = await usedToday().catch(() => null);
     const el = $('#used-today');
@@ -1146,5 +1151,7 @@ initAccount(() => {
   setAccountNav();
   const name = location.hash.replace(/^#\/?/, '').split('/')[0];
   if (name.includes('access_token') || name.includes('error')) { location.hash = '#/account'; return; }
+  // Invite links: send the visitor to sign in, and show the result after redeeming.
+  if ((pendingInvite() && !account.user) || account.inviteResult) { if (name !== 'account') { location.hash = '#/account'; return; } }
   if (['', 'plan', 'account'].includes(name)) render();
 });

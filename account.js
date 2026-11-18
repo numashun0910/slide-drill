@@ -13,12 +13,47 @@ export const deps = {
   },
 };
 
+// An invite link (?invite=CODE) is remembered until the visitor signs in, since the sign-in link drops the query.
+const INVITE_KEY = 'sd-invite';
+try {
+  const code = new URLSearchParams(location.search).get('invite');
+  if (code) {
+    localStorage.setItem(INVITE_KEY, code);
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
+} catch { /* storage blocked */ }
+export function pendingInvite() {
+  try { return localStorage.getItem(INVITE_KEY) || ''; } catch { return ''; }
+}
+
+async function readProfile() {
+  const { data } = await sb.from('profiles').select('plan, pro_until, stripe_customer_id, stripe_subscription_id').eq('id', account.user.id).maybeSingle();
+  return data;
+}
+
+async function redeem(code) {
+  const res = await fetch(`${BILLING_BASE}/redeem`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  // A wrong code is dropped too, so it is not retried on every visit.
+  if (res.ok || res.status === 400) { try { localStorage.removeItem(INVITE_KEY); } catch {} }
+  account.inviteResult = res.ok ? 'ok' : res.status === 400 ? 'bad' : '';
+}
+
 async function load(session, onChange) {
   account.user = session && session.user ? { id: session.user.id, email: session.user.email } : null;
   account.plan = 'free';
   if (account.user) {
-    const { data } = await sb.from('profiles').select('plan, pro_until').eq('id', account.user.id).maybeSingle();
+    let data = await readProfile();
+    if (pendingInvite() && !(data && data.stripe_subscription_id)) {
+      await redeem(pendingInvite()).catch(() => {});
+      data = await readProfile();
+    }
     if (data && data.plan === 'pro' && (!data.pro_until || new Date(data.pro_until) > new Date())) account.plan = 'pro';
+    account.proUntil = data ? data.pro_until : null;
+    account.invited = !!(data && data.plan === 'pro' && !data.stripe_customer_id);
   }
   account.ready = true;
   onChange();

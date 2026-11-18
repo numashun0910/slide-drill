@@ -322,6 +322,10 @@ const T = [
   ['解説を書いています…', 'Writing the explanations…', 'Menulis penjelasan…', '正在撰写解析…'],
   ['出典と照らし合わせています…', 'Checking against the source…', 'Menyemak dengan sumber…', '正在核对出处…'],
   ['あと少しで終わります', 'Almost done', 'Hampir siap', '即将完成'],
+  ['☕ 待っていなくて大丈夫です。ほかのタブやアプリを使っていても作成は進みます。このページを閉じず、ネットにつないだままにして、あとで戻ってきてください。', '☕ No need to wait here. Questions keep being made while you use other tabs or apps. Just keep this page open and stay online, then come back later.', '☕ Tidak perlu menunggu di sini. Soalan terus dibuat walaupun anda guna tab atau aplikasi lain. Biarkan halaman ini terbuka dan kekal dalam talian, kemudian kembali semula.', '☕ 不用在这里等待。使用其他标签页或应用时，题目也会继续生成。请不要关闭本页面并保持联网，稍后再回来。'],
+  ['🎟️ 招待コードを受け取りました。ログインすると Pro を無料で使えます。', '🎟️ Invite code received. Sign in to use Pro for free.', '🎟️ Kod jemputan diterima. Log masuk untuk guna Pro secara percuma.', '🎟️ 已收到邀请码。登录后即可免费使用 Pro。'],
+  ['🎟️ 招待コードで Pro になりました。', '🎟️ Your invite code turned on Pro.', '🎟️ Kod jemputan anda telah mengaktifkan Pro.', '🎟️ 邀请码已为你开通 Pro。'],
+  ['招待コードが正しくありませんでした。', 'The invite code was not valid.', 'Kod jemputan tidak sah.', '邀请码无效。'],
   ['残り 約 {n} 分', 'About {n} min left', 'Kira-kira {n} minit lagi', '大约还需 {n} 分钟'],
   ['資料が多いと数分かかります。中止しても、それまでにできた問題は保存されます。', 'Large materials take a few minutes. If you stop, the questions made so far are kept.', 'Bahan yang banyak mengambil masa beberapa minit. Jika anda berhenti, soalan yang telah dibuat tetap disimpan.', '资料较多时需要几分钟。即使中止，已生成的题目也会保留。'],
 ];

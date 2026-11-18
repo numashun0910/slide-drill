@@ -89,6 +89,22 @@ Deno.serve(async (req) => {
   const { data: auth } = token ? await admin.auth.getUser(token) : { data: { user: null } };
   const user = auth && auth.user;
   if (!user) return json(req, 401, { error: 'sign_in' });
+  // An invite code (from INVITE_CODES, comma-separated) gives Pro for INVITE_DAYS days, without Stripe.
+  if (route === 'redeem') {
+    const codes = (Deno.env.get('INVITE_CODES') || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const body = await req.json().catch(() => ({}));
+    const code = String(body.code || '').trim();
+    if (!code || !codes.includes(code)) return json(req, 400, { error: 'bad_code' });
+    const { data: p } = await admin.from('profiles').select('plan, pro_until, stripe_subscription_id').eq('id', user.id).maybeSingle();
+    if (p?.stripe_subscription_id && p.plan === 'pro') return json(req, 200, { ok: true, already: true });
+    const until = new Date(Date.now() + Number(Deno.env.get('INVITE_DAYS') || 30) * 864e5);
+    const keep = p?.plan === 'pro' && p.pro_until && new Date(p.pro_until) > until;
+    if (!keep) {
+      const { error } = await admin.from('profiles').update({ plan: 'pro', pro_until: until.toISOString() }).eq('id', user.id);
+      if (error) return json(req, 500, { error: 'database' });
+    }
+    return json(req, 200, { ok: true });
+  }
   if (!key || !priceId) return json(req, 503, { error: 'not_configured' });
   const stripe = new Stripe(key);
   const site = siteOf(req);
