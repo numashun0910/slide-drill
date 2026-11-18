@@ -38,11 +38,15 @@ export const decks = {
 };
 
 const SETTINGS_KEY = 'slide-drill-settings';
-const DEFAULTS = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', qLang: 'same', eLang: 'ja', density: 'normal', showJa: true };
+// types: 'both' | 'mcq' | 'sa'. trLangs: languages to translate question stems into. showTr: 'off' or the language shown while studying.
+const DEFAULTS = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', qLang: 'same', eLang: 'ja', density: 'normal', types: 'both', trLangs: ['ja'], showTr: 'ja', devPro: false };
 
 export function loadSettings() {
   try {
-    return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if (stored.showJa === false && !stored.showTr) stored.showTr = 'off'; // setting from before translations had languages
+    delete stored.showJa;
+    return Object.assign({}, DEFAULTS, stored);
   } catch (e) {
     return Object.assign({}, DEFAULTS);
   }

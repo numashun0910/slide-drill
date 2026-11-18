@@ -1,4 +1,4 @@
-# Slide Drill
+# Mr.MCQuuu（旧名 Slide Drill）
 
 授業スライド（PDF・PowerPoint など）を入れるだけで、Claude が4〜5択の選択問題（MCQ）を作るドリルアプリです。答えるとすぐに正誤・解説・スライドの該当箇所が表示され、まちがえた問題は自動で復習に回ります。
 
