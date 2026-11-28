@@ -38,8 +38,8 @@ export const decks = {
 };
 
 const SETTINGS_KEY = 'slide-drill-settings';
-// types: 'both' | 'mcq' | 'sa'. trLangs: languages to translate question stems into. showTr: 'off' or the language shown while studying.
-const DEFAULTS = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', qLang: 'same', eLang: 'ja', density: 'normal', types: 'both', trLangs: ['ja'], showTr: 'ja', devPro: false };
+// types: a list of 'mcq' | 'tf' | 'sa', or 'auto' (follow the past papers; older settings hold 'both' | 'mcq' | 'sa'). trLangs: languages to translate question stems into. showTr: 'off' or the language shown while studying.
+const DEFAULTS = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', qLang: 'same', eLang: 'ja', density: 'normal', types: ['mcq', 'sa'], pastUse: false, trLangs: ['ja'], showTr: 'ja', devPro: false };
 
 export function loadSettings() {
   try {

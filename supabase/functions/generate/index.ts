@@ -6,7 +6,7 @@
 
 import Anthropic from 'npm:@anthropic-ai/sdk@1.0.0';
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { SYSTEM_PROMPT, TR_LANGS, buildSchema } from '../_shared/prompt.js';
+import { SYSTEM_PROMPT, TR_LANGS, buildSchema, EXAM_PROMPT, EXAM_SCHEMA } from '../_shared/prompt.js';
 
 const MODEL = 'claude-sonnet-5-5';
 const EFFORT = 'high';
@@ -17,6 +17,9 @@ const FREE = { callsPerDay: 3, questions: 5, maxTokens: 12000, maxBody: 12 * 102
 // Pro allowance per calendar month, in questions (RM10/month). Sonnet 5.5 costs about RM0.043 a question,
 // so 150 questions leave roughly a 30% margin. A call still in flight counts as perCall questions.
 const PRO = { monthlyQuestions: 150, perCall: 12, maxTokens: 64000, maxBody: 30 * 1024 * 1024 };
+
+// Reading the exam information (one short call before the questions) is free, but capped per day.
+const EXAM = { perDay: 20, maxTokens: 8000, effort: 'medium' };
 
 const ALLOWED_BLOCKS = new Set(['text', 'image', 'document']);
 
@@ -69,9 +72,14 @@ Deno.serve(async (req) => {
   }
 
   // Limits.
-  if (pro) {
+  const exam = body.sd_task === 'exam';
+  if (exam) {
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const { count } = await admin.from('usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('task', 'exam').gte('created_at', since);
+    if ((count || 0) >= EXAM.perDay) return fail(req, 429, 'sd_exam_limit', 'Too many exam readings today.');
+  } else if (pro) {
     const start = new Date(); start.setUTCDate(1); start.setUTCHours(0, 0, 0, 0);
-    const { data: rows } = await admin.from('usage').select('questions, status, created_at').eq('user_id', user.id).eq('plan', 'pro').gte('created_at', start.toISOString());
+    const { data: rows } = await admin.from('usage').select('questions, status, created_at').eq('user_id', user.id).eq('plan', 'pro').neq('task', 'exam').gte('created_at', start.toISOString());
     // Calls still in flight have not reported their questions yet; count each as a full call so parallel calls cannot overshoot.
     const recent = Date.now() - 5 * 60 * 1000;
     const used = (rows || []).reduce((n: number, r: any) =>
@@ -81,7 +89,7 @@ Deno.serve(async (req) => {
     if (left < PRO.perCall) content.push({ type: 'text', text: `Plan limit: write at most ${left} questions in total, whatever was asked above.` });
   } else {
     const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-    const { count } = await admin.from('usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', since);
+    const { count } = await admin.from('usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).neq('task', 'exam').gte('created_at', since);
     if ((count || 0) >= FREE.callsPerDay) return fail(req, 402, 'sd_quota_free', 'The free plan\'s daily limit is reached.');
     content.push({ type: 'text', text: `Plan limit: write at most ${FREE.questions} questions in total, whatever was asked above.` });
   }
@@ -90,12 +98,12 @@ Deno.serve(async (req) => {
   const asked = body.output_config?.format?.schema?.properties?.questions?.items?.properties?.translations?.required;
   const trLangs = Array.isArray(asked) ? TR_LANGS.filter((l: string) => asked.includes(l)) : [];
 
-  const { data: row, error: rowErr } = await admin.from('usage').insert({ user_id: user.id, plan: pro ? 'pro' : 'free', model: MODEL }).select('id').single();
+  const { data: row, error: rowErr } = await admin.from('usage').insert({ user_id: user.id, plan: pro ? 'pro' : 'free', model: MODEL, task: exam ? 'exam' : 'questions' }).select('id').single();
   if (rowErr) { console.error('usage insert', rowErr); return fail(req, 500, 'sd_database', 'Could not record usage.'); }
 
   const usage: Record<string, number> = {};
   let text = '';
-  const questionsOf = () => (text.match(/"type"\s*:\s*"(mcq|short)"/g) || []).length;
+  const questionsOf = () => (text.match(/"type"\s*:\s*"(mcq|tf|short)"/g) || []).length;
   let settled = false;
   const settle = (status: string) => {
     if (settled) return Promise.resolve();
@@ -117,10 +125,12 @@ Deno.serve(async (req) => {
     const anthropic = new Anthropic({ apiKey, maxRetries: 1 });
     upstream = await anthropic.beta.messages.create({
       model: MODEL,
-      max_tokens: lim.maxTokens,
+      max_tokens: exam ? EXAM.maxTokens : lim.maxTokens,
       thinking: { type: 'adaptive' },
-      output_config: { effort: EFFORT, format: { type: 'json_schema', schema: buildSchema({ trLangs }) } },
-      system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+      output_config: exam
+        ? { effort: EXAM.effort, format: { type: 'json_schema', schema: EXAM_SCHEMA } }
+        : { effort: EFFORT, format: { type: 'json_schema', schema: buildSchema({ trLangs }) } },
+      system: [{ type: 'text', text: exam ? EXAM_PROMPT : SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content }],
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
