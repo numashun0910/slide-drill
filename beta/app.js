@@ -1,5 +1,5 @@
 import { decks, loadSettings, saveSettings, clearSettings } from './db.js';
-import { MODELS, DENSITY, TR_LANGS, generate, testKey, manualPrompt, parseManualReply, costOf } from './generate.js';
+import { MODELS, DENSITY, TR_LANGS, generate, testKey, manualPrompt, parseManualReply, costOf, typesOf } from './generate.js';
 import { currentLang } from './i18n.js';
 import { PRICE, FREE_LIMITS, PRO_LIMITS, API_BASE, SERVER_MODEL, account, planOf, limitsOf, usesOwnKey, checkoutReady } from './service.js';
 import { initAccount, signIn, signOut, accessToken, usedToday, openBilling, pendingInvite, redeem } from './account.js';
@@ -19,12 +19,12 @@ const POOLS = [
 ];
 const ORDERS = [['priority', '重要度順'], ['source', 'スライド順'], ['shuffle', 'シャッフル']];
 const DENSITY_LABEL = { low: '少なめ（1枚に約1問）', normal: '標準（1枚に約2問）', high: '多め（1枚に約3問）' };
-const TYPES = [['both', '選択式＋記述'], ['mcq', '選択式だけ'], ['sa', '記述だけ']];
-const KINDS = [['all', 'すべて'], ['mcq', '選択式'], ['sa', '記述']];
-const KIND_LABEL = { mcq: '選択式', sa: '記述' };
+const TYPES = [['mcq', '選択式（MCQ）'], ['tf', '正誤（T/F）'], ['sa', '記述']];
+const KINDS = [['all', 'すべて'], ['mcq', '選択式'], ['tf', '正誤'], ['sa', '記述']];
+const KIND_LABEL = { mcq: '選択式', tf: '正誤', sa: '記述' };
 const QLANG = [['same', '資料と同じ'], ['en', '英語'], ['ja', '日本語'], ['zh', '中国語'], ['ms', 'マレー語']];
 const ELANG = [['ja', '日本語'], ['en', 'English'], ['zh', '中文'], ['ms', 'Bahasa Melayu']];
-const TR_LABEL = { ja: '日本語', zh: '中文', ms: 'Bahasa Melayu' };
+const TR_LABEL = { ja: '日本語', en: 'English', zh: '中文', ms: 'Bahasa Melayu' };
 const GRADE = { ok: { mark: '◎', label: '書けた', cls: 'ok' }, part: { mark: '△', label: '一部だけ', cls: 'part' }, ng: { mark: '✕', label: '書けなかった', cls: 'ng' } };
 const PRICE_TEXT = `${PRICE.currency}${PRICE.amount}/${PRICE.per}`;
 
@@ -40,6 +40,7 @@ try { if (!localStorage.getItem('slide-drill-settings')) useLang(currentLang());
 let current = null;   // the open deck (deck / play views)
 let genJob = null;    // the running or finished generation
 let pendingFiles = [];
+let pendingPast = [];  // past exam papers: a guide to the exam's style
 const view = $('#view');
 
 /* ---------- small helpers ---------- */
@@ -58,7 +59,17 @@ const isPro = () => planOf(settings) === 'pro';
 // Trial mode needs the visitor's API key; the service needs a signed-in account.
 const canGenerate = () => (usesOwnKey() ? !!settings.apiKey : !!account.user);
 
-const kindOf = q => (q.k === 'sa' ? 'sa' : 'mcq');
+const kindOf = q => (q.k === 'sa' ? 'sa' : q.k === 'tf' ? 'tf' : 'mcq');
+const hasOpts = q => q.k !== 'sa';   // multiple-choice and true/false are answered by picking an option
+// After answering: an option's translation into the interface language (none when the option is already in it).
+function optTr(q, oi) {
+  const t = q.otr && q.otr[currentLang()] ? q.otr[currentLang()][oi] : '';
+  return t && t !== q.o[oi] ? `<span class="opt-tr" lang="${currentLang()}" data-noi18n>${esc(t)}</span>` : '';
+}
+function typesLabel() {
+  const t = typesOf(settings.types);
+  return t === 'auto' ? '試験に合わせる' : t.map(k => KIND_LABEL[k]).join('＋');
+}
 const trOf = (q, lang) => (q.tr && q.tr[lang]) || (lang === 'ja' ? q.ja || '' : '');
 const deckLangs = d => TR_LANGS.filter(l => d.questions.some(q => trOf(q, l)));
 // The translation language to show for this deck: the chosen one if the deck has it, else the first it has.
@@ -156,7 +167,7 @@ function inPool(s, pool, now) {
 function counts(deck) {
   const now = Date.now();
   const qs = deck.questions.filter(q => !q.hidden);
-  const c = { total: qs.length, answered: 0, hidden: deck.questions.length - qs.length, mcq: 0, sa: 0 };
+  const c = { total: qs.length, answered: 0, hidden: deck.questions.length - qs.length, mcq: 0, tf: 0, sa: 0 };
   for (const [key] of POOLS) c[key] = 0;
   for (const q of qs) {
     const s = deck.stats[q.id];
@@ -181,7 +192,7 @@ function selectIds(deck, prefs) {
   return list.map(q => q.id);
 }
 
-const permFor = q => (kindOf(q) === 'sa' ? null : shuffle(range(q.o.length)));
+const permFor = q => (kindOf(q) === 'sa' ? null : q.k === 'tf' ? [0, 1] : shuffle(range(q.o.length)));
 
 function startSession(deck, ids, label, requeue) {
   const byId = qmap(deck);
@@ -235,7 +246,7 @@ async function render() {
 function optsSummary() {
   const label = (list, key) => (list.find(x => x[0] === key) || [])[1] || '';
   const tr = settings.trLangs.filter(l => TR_LABEL[l]).map(l => TR_LABEL[l]).join('・') || 'なし';
-  return `${label(TYPES, settings.types)} · ${DENSITY_LABEL[settings.density].split('（')[0]} · 訳：${tr} · 解説：${label(ELANG, settings.eLang)}`;
+  return `${typesLabel()} · ${DENSITY_LABEL[settings.density].split('（')[0]} · 訳：${tr} · 解説：${label(ELANG, settings.eLang)}`;
 }
 
 async function renderHome() {
@@ -257,10 +268,22 @@ async function renderHome() {
       <ul class="file-list" id="file-list"></ul>
       <p class="plan-line" id="plan-line"></p>
     </section>
+    <section class="panel">
+      <h2>過去問・試験の説明（任意）</h2>
+      <p class="hint">過去問や、試験の範囲・形式・配点の説明（黒板の写真、シラバスの PDF など）を入れると、それに合わせて問題を作ります。範囲外の章は使わず、形式の割合と章ごとの配点もそろえます。</p>
+      <label class="drop drop-sm" id="drop-past" for="past-input">
+        <input type="file" id="past-input" multiple accept=".pdf,.pptx,.docx,.txt,.md,.png,.jpg,.jpeg,.webp,.gif">
+        <b>ここに過去問・試験の説明をドロップ</b>
+        <span>またはクリックして選ぶ（授業のファイルとは別にします）</span>
+      </label>
+      <ul class="file-list" id="past-list"></ul>
+      <div class="field" id="past-use" hidden><span>過去問の中身からも問題を作る？</span><div class="chips">${chip('pastUse', 'off', '作らない（形式だけ参考にする）', !settings.pastUse)}${chip('pastUse', 'on', '作る', !!settings.pastUse)}</div></div>
+    </section>
     <details class="panel opts" id="opts">
       <summary><h2>作り方の設定</h2><span class="hint" id="opts-sum">${esc(optsSummary())}</span></summary>
       <label class="field"><span>問題集の名前</span><input id="deck-title" type="text" placeholder="空欄なら最初のファイル名"></label>
-      <div class="field"><span>問題の種類</span><div class="chips">${TYPES.map(([k, l]) => chip('types', k, l, settings.types === k)).join('')}</div></div>
+      <div class="field"><span>問題の種類（複数選べます）</span><div class="chips" id="type-chips">${typeChips()}</div></div>
+      <div id="ratio-box">${ratioHtml()}</div>
       <div class="field"><span>問題の量</span><div class="chips">${Object.keys(DENSITY).map(k => chip('density', k, DENSITY_LABEL[k], settings.density === k)).join('')}</div></div>
       <div class="field"><span>問題文の言語</span><div class="chips">${QLANG.map(([k, l]) => chip('qLang', k, l, settings.qLang === k)).join('')}</div></div>
       <div class="field"><span>問題文につける訳（複数選べます）</span><div class="chips">${TR_LANGS.map(l => chip('trLangs', l, TR_LABEL[l], settings.trLangs.includes(l))).join('')}</div></div>
@@ -288,7 +311,14 @@ async function renderHome() {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+  const pin = $('#past-input');
+  pin.onchange = () => { addPast(pin.files); pin.value = ''; };
+  const pdrop = $('#drop-past');
+  pdrop.ondragover = e => { e.preventDefault(); pdrop.classList.add('over'); };
+  pdrop.ondragleave = () => pdrop.classList.remove('over');
+  pdrop.ondrop = e => { e.preventDefault(); pdrop.classList.remove('over'); addPast(e.dataTransfer.files); };
   renderFileList();
+  renderPastList();
 }
 
 function deckCard(d) {
@@ -296,7 +326,7 @@ function deckCard(d) {
   const pct = c.total ? Math.round(c.answered / c.total * 100) : 0;
   return `<li><a class="deck-card" href="#/deck/${esc(d.id)}">
     <span class="deck-title">${esc(d.title)}</span>
-    <span class="deck-meta">${c.total}問${c.sa ? `（選択式 ${c.mcq}・記述 ${c.sa}）` : ''} · ${esc(d.sources.map(s => s.name).join('、'))}</span>
+    <span class="deck-meta">${c.total}問${c.sa || c.tf ? `（${[['mcq', '選択式'], ['tf', '正誤'], ['sa', '記述']].filter(([k]) => c[k]).map(([k, l]) => `${l} ${c[k]}`).join('・')}）` : ''} · ${esc(d.sources.map(s => s.name).join('、'))}</span>
     <span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
     <span class="deck-chips">
       <span class="pill">解いた ${c.answered} / ${c.total}</span>
@@ -304,6 +334,99 @@ function deckCard(d) {
       ${c.due ? `<span class="pill due">今日の復習 ${c.due}</span>` : ''}
       <span class="pill muted">最終学習 ${fmtDate(d.lastStudied)}</span>
     </span></a></li>`;
+}
+
+/* Share of each chosen question type, set by dragging the dividers on one bar (steps of 10%). */
+const RATIO_DEFAULT = { mcq: 60, tf: 20, sa: 20 };
+const RATIO_STEP = 10;
+function ratioOf(list) {
+  const r = settings.ratio || {};
+  let v = list.map(k => (r[k] > 0 ? r[k] : RATIO_DEFAULT[k]));
+  const sum = v.reduce((a, b) => a + b, 0);
+  v = v.map(x => Math.max(RATIO_STEP, Math.round(x / sum * 100 / RATIO_STEP) * RATIO_STEP));
+  v[0] += 100 - v.reduce((a, b) => a + b, 0);   // keep the total at 100
+  return v;
+}
+function ratioHtml() {
+  const t = typesOf(settings.types);
+  if (t === 'auto' || t.length < 2) return '';
+  const v = ratioOf(t);
+  let at = 0;
+  const handles = v.slice(0, -1).map((x, i) => { at += x; return `<span class="ratio-h" role="slider" tabindex="0" data-i="${i}" style="left:${at}%" aria-label="${esc(KIND_LABEL[t[i]])}と${esc(KIND_LABEL[t[i + 1]])}の境目" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${at}"></span>`; }).join('');
+  return `<div class="field"><span>問題の割合（境目をドラッグ）</span>
+    <div class="ratio" id="ratio" data-types="${t.join(',')}">
+      ${t.map((k, i) => `<div class="ratio-seg r-${k}" style="width:${v[i]}%"><b>${esc(KIND_LABEL[k])}</b><span data-noi18n>${v[i]}%</span></div>`).join('')}
+      ${handles}
+    </div></div>`;
+}
+function paintRatio(list, v) {
+  const box = $('#ratio');
+  box.querySelectorAll('.ratio-seg').forEach((seg, i) => { seg.style.width = v[i] + '%'; seg.querySelector('span').textContent = v[i] + '%'; });
+  let at = 0;
+  box.querySelectorAll('.ratio-h').forEach((h, i) => { at += v[i]; h.style.left = at + '%'; h.setAttribute('aria-valuenow', String(at)); });
+}
+function bindRatio() {
+  const box = $('#ratio');
+  if (!box) return;
+  const list = box.dataset.types.split(',');
+  let v = ratioOf(list);
+  const keep = () => { settings.ratio = Object.assign({}, settings.ratio, Object.fromEntries(list.map((k, i) => [k, v[i]]))); saveSettings(settings); };
+  // Moves divider i to pct (0-100), keeping every share at least one step.
+  const moveTo = (i, pct) => {
+    const before = v.slice(0, i).reduce((a, b) => a + b, 0);
+    const pair = v[i] + v[i + 1];
+    const x = Math.min(pair - RATIO_STEP, Math.max(RATIO_STEP, Math.round((pct - before) / RATIO_STEP) * RATIO_STEP));
+    if (x === v[i]) return;
+    v[i] = x; v[i + 1] = pair - x;
+    paintRatio(list, v);
+  };
+  box.querySelectorAll('.ratio-h').forEach(h => {
+    const i = Number(h.dataset.i);
+    h.onpointerdown = e => {
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      const rect = box.getBoundingClientRect();
+      h.onpointermove = ev => moveTo(i, (ev.clientX - rect.left) / rect.width * 100);
+      h.onpointerup = () => { h.onpointermove = null; keep(); };
+    };
+    h.onkeydown = e => {
+      const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      moveTo(i, v.slice(0, i + 1).reduce((a, b) => a + b, 0) + d * RATIO_STEP);
+      keep();
+    };
+  });
+}
+function renderTypes() {
+  const tc = $('#type-chips');
+  if (tc) tc.innerHTML = typeChips();
+  const rb = $('#ratio-box');
+  if (rb) { rb.innerHTML = ratioHtml(); bindRatio(); }
+}
+
+function typeChips() {
+  const t = typesOf(settings.types);
+  return (pendingPast.length ? chip('types', 'auto', '試験に合わせる', t === 'auto') : '') +
+    TYPES.map(([k, l]) => chip('types', k, l, t !== 'auto' && t.includes(k))).join('');
+}
+
+function addPast(list) {
+  const first = !pendingPast.length;
+  for (const f of list) if (!pendingPast.some(p => p.name === f.name && p.size === f.size)) pendingPast.push(f);
+  // With past papers, follow their formats unless the visitor picks the types again.
+  if (first && pendingPast.length) { settings.types = 'auto'; saveSettings(settings); }
+  renderPastList();
+}
+
+function renderPastList() {
+  const ul = $('#past-list');
+  if (!ul) return;
+  if (!pendingPast.length && settings.types === 'auto') { settings.types = ['mcq', 'sa']; saveSettings(settings); }
+  ul.innerHTML = pendingPast.map((f, i) => `<li><span class="fname"><span data-noi18n>${esc(f.name)}</span></span><span class="fsize">${fmtSize(f.size)}</span><button type="button" class="link" data-act="remove-past" data-i="${i}" aria-label="${esc(f.name)} を外す">外す</button></li>`).join('');
+  $('#past-use').hidden = !pendingPast.length;
+  renderTypes();
+  const s = $('#opts-sum'); if (s) s.textContent = optsSummary();
 }
 
 function addFiles(list) {
@@ -336,7 +459,8 @@ async function startGeneration() {
   const title = ($('#deck-title').value || '').trim() || files[0].name.replace(/\.[^.]+$/, '');
   const server = usesOwnKey() ? null : { baseURL: API_BASE, token: accessToken };
   const opts = { apiKey: settings.apiKey, server, model: server ? SERVER_MODEL : settings.model, effort: settings.effort, density: settings.density, types: settings.types,
-    qLang: settings.qLang, eLang: settings.eLang, trLangs: settings.trLangs.slice(), limits: lim };
+    qLang: settings.qLang, eLang: settings.eLang, trLangs: settings.trLangs.slice(), limits: lim, ratio: settings.ratio,
+    pastFiles: pendingPast.slice(), pastUse: !!settings.pastUse };
   genJob = { title, files, opts, plan: planOf(settings), controller: new AbortController(), running: true, startedAt: performance.now(), shown: 0, left: null, progress: { stage: 'read', file: files[0].name }, result: null, deckId: null };
   location.hash = '#/new';
   try {
@@ -377,9 +501,19 @@ function renderGen() {
   const ok = r.questions.length > 0;
   const lim = r.limited;
   const sa = r.questions.filter(q => q.k === 'sa').length;
+  const tf = r.questions.filter(q => q.k === 'tf').length;
+  const ex = r.exam;
+  const kindsOf = x => [x.mcq && `選択式 ${x.mcq}`, x.tf && `正誤 ${x.tf}`, x.short && `記述 ${x.short}`].filter(Boolean).join('・');
+  const examPanel = ex ? `<section class="panel"><h2>試験の説明から読み取った内容</h2>
+      <ul class="exam-list">${ex.sections.map(x => `<li><b data-noi18n>${esc(x.title)}</b>${kindsOf(x) ? `<span>割合 ${kindsOf(x)}</span>` : ''}${ex.coverage ? `<span>${x.made} 問できました</span>` : ''}</li>`).join('')}</ul>
+      ${!ex.coverage ? '<p class="hint">試験範囲は書かれていなかったので、形式だけ合わせました。</p>' : ''}
+      ${ex.skipped.length ? `<p class="hint">試験範囲外なので使わなかった部分：<span data-noi18n>${esc(ex.skipped.join('、'))}</span></p>` : ''}
+      ${ex.missing.length ? `<p class="hint">資料が見つからなかった範囲：<span data-noi18n>${esc(ex.missing.join('、'))}</span>。この章のスライドも入れると、そこからも問題を作れます。</p>` : ''}
+    </section>` : '';
   view.innerHTML = `
     <section class="page-head"><h1>${ok ? `${r.questions.length}問できました` : '問題を作れませんでした'}</h1>
-      <p class="lede">${ok ? `「${esc(j.title)}」を保存しました（選択式 ${r.questions.length - sa} 問・記述 ${sa} 問）。${usesOwnKey() ? `費用の目安：${fmtCost(costOf(j.opts.model, r.usage || {}))}` : ''}` : '下の理由を確認して、もう一度試してください。'}</p></section>
+      <p class="lede">${ok ? `「${esc(j.title)}」を保存しました（選択式 ${r.questions.length - sa - tf} 問・正誤 ${tf} 問・記述 ${sa} 問）。${usesOwnKey() ? `費用の目安：${fmtCost(costOf(j.opts.model, r.usage || {}))}` : ''}` : '下の理由を確認して、もう一度試してください。'}</p></section>
+    ${examPanel}
     ${r.failures && r.failures.length ? `<section class="panel"><h2>うまくいかなかった部分</h2><ul class="fail-list">${r.failures.map(f => `<li><b>${esc(f.file)}</b> ${esc(f.message)}</li>`).join('')}</ul>${ok ? '<p class="hint">できた分の問題は保存されています。</p>' : ''}</section>` : ''}
     ${ok && lim && j.plan === 'free' ? `<section class="panel upsell">
       <h2>無料プランで作れるのはここまでです</h2>
@@ -468,8 +602,8 @@ function updateGen() {
     startGenTicker();
   }
   // Only touch the page when the wording changes, so the translator is not woken up for nothing.
-  const now = p.stage === 'read' ? `ファイルを読み込み中：${p.file}` : `${p.file} の問題を作成中`;
-  const stats = p.stage === 'read' ? '' : `${p.job} / ${p.jobs} 回目 ・ この範囲で ${p.count} 問 ・ これまでに ${p.total} 問`;
+  const now = p.stage === 'read' ? `ファイルを読み込み中：${p.file}` : p.stage === 'exam' ? `試験の範囲・形式を読み取り中：${p.file}` : `${p.file} の問題を作成中`;
+  const stats = p.stage !== 'gen' ? '' : `${p.job} / ${p.jobs} 回目 ・ この範囲で ${p.count} 問 ・ これまでに ${p.total} 問`;
   if (el.dataset.now !== now) { el.dataset.now = now; $('#gen-now').textContent = now; }
   if (el.dataset.stats !== stats) { el.dataset.stats = stats; $('#gen-stats').textContent = stats; }
   paintGenBar(genPercent(genJob));
@@ -704,7 +838,7 @@ function renderDeck() {
     <section class="panel" aria-label="出題の条件">
       <h2>出題を選ぶ</h2>
       <div class="row"><span class="row-label">範囲</span><div class="chips">${chip('src', 'all', 'すべて', prefs.src === 'all', c.total)}${d.sources.length > 1 ? d.sources.map((s, i) => chip('src', String(i), s.name, String(prefs.src) === String(i), srcCount(i))).join('') : ''}</div></div>
-      ${c.mcq && c.sa ? `<div class="row"><span class="row-label">形式</span><div class="chips">${KINDS.map(([k, l]) => chip('kind', k, l, prefs.kind === k, k === 'all' ? c.total : c[k])).join('')}</div></div>` : ''}
+      ${[c.mcq, c.tf, c.sa].filter(Boolean).length > 1 ? `<div class="row"><span class="row-label">形式</span><div class="chips">${KINDS.filter(([k]) => k === 'all' || c[k]).map(([k, l]) => chip('kind', k, l, prefs.kind === k, k === 'all' ? c.total : c[k])).join('')}</div></div>` : ''}
       <div class="row"><span class="row-label">重要度</span><div class="chips">${chip('minP', 3, '★★★ だけ', prefs.minP === 3)}${chip('minP', 2, '★★ 以上', prefs.minP === 2)}${chip('minP', 1, 'すべて', prefs.minP === 1)}</div></div>
       <div class="row"><span class="row-label">順番</span><div class="chips">${ORDERS.map(([k, l]) => chip('order', k, l, prefs.order === k)).join('')}</div></div>
       <div class="row"><span class="row-label">出題</span><div class="chips">${POOLS.map(([k, l]) => chip('pool', k, l, prefs.pool === k, c[k], !c[k] && prefs.pool !== k)).join('')}</div></div>
@@ -780,7 +914,7 @@ function renderPlay() {
   const comesBack = res && !res.ok && S.queue.indexOf(id, S.idx + 1) > -1;
   const again = comesBack ? '<span class="verdict-sub">少し後にもう一度出ます</span>' : '';
   let body;
-  if (kindOf(q) === 'mcq') {
+  if (hasOpts(q)) {
     const perm = S.perms[S.idx];
     const correctPos = perm.indexOf(q.a);
     const opts = perm.map((oi, pos) => {
@@ -790,7 +924,7 @@ function renderPlay() {
         else if (pos === res.pick) { cls = ' is-wrong'; mark = 'あなたの回答'; }
         else cls = ' is-dim';
       }
-      return `<li><button type="button" class="opt${cls}" data-act="answer" data-pos="${pos}" ${res ? 'disabled' : ''}><span class="k">${LETTERS[pos]}</span><span class="opt-t">${esc(q.o[oi])}</span><span class="mark">${mark}</span></button></li>`;
+      return `<li><button type="button" class="opt${cls}" data-act="answer" data-pos="${pos}" ${res ? 'disabled' : ''}><span class="k">${LETTERS[pos]}</span><span class="opt-t">${esc(q.o[oi])}${res ? optTr(q, oi) : ''}</span><span class="mark">${mark}</span></button></li>`;
     }).join('');
     body = `<ol class="opts">${opts}</ol>
       ${res ? `<div class="fb">
@@ -876,7 +1010,7 @@ function answer(pos) {
   const d = current, S = d.session;
   if (!S || S.done || S.results[S.idx]) return;
   const q = qmap(d)[S.queue[S.idx]];
-  if (kindOf(q) !== 'mcq' || pos >= q.o.length) return;
+  if (!hasOpts(q) || pos >= q.o.length) return;
   finish(S.perms[S.idx][pos] === q.a, { pick: pos, ok: S.perms[S.idx][pos] === q.a });
 }
 
@@ -979,6 +1113,7 @@ document.addEventListener('click', async e => {
   switch (act) {
     case 'sample': { const deck = sampleDeck(); await save(deck); location.hash = `#/deck/${deck.id}`; break; }
     case 'remove-file': pendingFiles.splice(Number(el.dataset.i), 1); renderFileList(); break;
+    case 'remove-past': pendingPast.splice(Number(el.dataset.i), 1); renderPastList(); break;
     case 'generate': if (pendingFiles.length && canGenerate()) startGeneration(); break;
     case 'send-link': {
       const email = $('#login-email').value.trim();
@@ -1095,7 +1230,20 @@ function onChip(c) {
   const g = c.dataset.group, v = c.dataset.value;
   const single = () => c.parentElement.querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', String(x === c)));
   const sum = () => { const s = $('#opts-sum'); if (s) s.textContent = optsSummary(); };
-  if (['density', 'qLang', 'eLang', 'types'].includes(g)) {
+  if (g === 'types') {
+    let t = typesOf(settings.types);
+    if (v === 'auto') t = 'auto';
+    else {
+      t = t === 'auto' ? [] : t.slice();
+      t = t.includes(v) ? t.filter(k => k !== v) : [...t, v];
+      if (!t.length) t = [v];   // at least one type stays chosen
+    }
+    settings.types = t; saveSettings(settings);
+    renderTypes(); sum();
+    return;
+  }
+  if (g === 'pastUse') { settings.pastUse = v === 'on'; saveSettings(settings); single(); return; }
+  if (['density', 'qLang', 'eLang'].includes(g)) {
     settings[g] = v; saveSettings(settings); single(); sum();
     return;
   }
@@ -1135,7 +1283,7 @@ document.addEventListener('keydown', e => {
   }
   const q = qmap(current)[S.queue[S.idx]];
   const done = !!S.results[S.idx];
-  if (kindOf(q) === 'mcq' && !done) {
+  if (hasOpts(q) && !done) {
     let pos = -1;
     if (/^[1-5]$/.test(k)) pos = Number(k) - 1;
     else if (/^[a-e]$/.test(k)) pos = 'abcde'.indexOf(k);

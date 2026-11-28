@@ -129,8 +129,16 @@ async function parsePdf(file) {
   const buf = await file.arrayBuffer();
   const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
   const unitCount = pdf.numPages;
+  // The first words of each page: enough to tell which chapter a page belongs to.
+  const heads = [];
+  try {
+    for (let i = 1; i <= Math.min(unitCount, 300); i++) {
+      const tc = await (await pdf.getPage(i)).getTextContent();
+      heads.push(tc.items.map(it => it.str).join(' ').replace(/\s+/g, ' ').trim().slice(0, 90));
+    }
+  } catch (e) { /* the headings are only a help */ }
   pdf.destroy && pdf.destroy();
-  return { name: file.name, kind: 'pdf', unitLabel: 'ページ', unitCount, pdfBase64: await blobToBase64(file) };
+  return { name: file.name, kind: 'pdf', unitLabel: 'ページ', unitCount, heads, pdfBase64: await blobToBase64(file) };
 }
 
 async function parsePptx(file) {
@@ -239,23 +247,25 @@ async function parseImage(file) {
 
 /* ---------- planning ---------- */
 
-export function planJobs(src, density, maxPerCall = MAX_PER_CALL) {
+// from/to (optional): plan only that range of units.
+export function planJobs(src, density, maxPerCall = MAX_PER_CALL, from = 1, to = src.unitCount) {
   const MAX_PER_CALL = maxPerCall;
   const per = DENSITY[density] || 2;
   const jobs = [];
   if (src.kind === 'pdf' || src.kind === 'pptx') {
     const size = Math.max(1, Math.min(src.kind === 'pdf' ? 30 : 25, Math.floor(MAX_PER_CALL / per)));
-    for (let a = 1; a <= src.unitCount; a += size) {
-      const b = Math.min(src.unitCount, a + size - 1);
+    for (let a = from; a <= to; a += size) {
+      const b = Math.min(to, a + size - 1);
       jobs.push({ from: a, to: b, target: clamp(Math.round((b - a + 1) * per), 3, MAX_PER_CALL) });
     }
   } else if (src.kind === 'text') {
     const charsPerQ = 700 / per;
     const maxChars = MAX_PER_CALL * charsPerQ;
-    let start = 0, chars = 0;
-    src.paras.forEach((p, i) => {
+    let start = from - 1, chars = 0;
+    src.paras.slice(from - 1, to).forEach((p, j) => {
+      const i = from - 1 + j;
       chars += p.text.length;
-      const last = i === src.paras.length - 1;
+      const last = i === to - 1;
       if (chars >= maxChars || last) {
         jobs.push({ from: start + 1, to: i + 1, target: clamp(Math.round(chars / charsPerQ), 3, MAX_PER_CALL) });
         start = i + 1; chars = 0;
@@ -271,7 +281,7 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
 /* ---------- prompt ---------- */
 
-import { SYSTEM_PROMPT, LANG_NAME, TR_LANGS, trLangsOf, buildSchema } from './supabase/functions/_shared/prompt.js';
+import { SYSTEM_PROMPT, LANG_NAME, TR_LANGS, trLangsOf, buildSchema, EXAM_PROMPT, EXAM_SCHEMA } from './supabase/functions/_shared/prompt.js';
 export { SYSTEM_PROMPT, TR_LANGS, trLangsOf, buildSchema };
 
 function languageLines(opts) {
@@ -279,26 +289,194 @@ function languageLines(opts) {
   const e = LANG_NAME[opts.eLang] || 'Japanese';
   const langs = trLangsOf(opts);
   const trans = langs.length
-    ? `translations: translate the question stem (not the options) into ${langs.map(l => `${LANG_NAME[l]} (key "${l}")`).join(', ')}. Where the question is already in that language, use an empty string.\n`
+    ? `translations: translate the question stem into ${langs.map(l => `${LANG_NAME[l]} (key "${l}")`).join(', ')}. Where the question is already in that language, use an empty string.\n` +
+      `option_translations: for the same languages, translate every option, in the same order and with the same number of items as options ([] for short-answer). Where the options are already in that language, use [].\n`
     : '';
   const marker = { en: 'Note:', zh: '补充：', ms: 'Nota:' }[opts.eLang] || '補足：';
   return `Language of the question, options and model answer: ${q}.\nLanguage of the explanation and key_points: ${e}.\n${trans}Supplement marker: "${marker}"`;
 }
 
-// How a chunk's question count is split between the two types.
-export function mix(target, types) {
-  if (types === 'mcq') return { mcq: target, sa: 0 };
-  if (types === 'sa') return { mcq: 0, sa: target };
-  const sa = Math.max(1, Math.round(target * 0.25));
-  return { mcq: Math.max(1, target - sa), sa };
+// The question types chosen: any of 'mcq', 'tf', 'sa', or 'auto' (follow the past papers). Older settings used one string.
+export function typesOf(types) {
+  if (types === 'auto') return 'auto';
+  const legacy = { both: ['mcq', 'sa'], mcq: ['mcq'], sa: ['sa'] };
+  const list = Array.isArray(types) ? types : legacy[types] || ['mcq', 'sa'];
+  const ok = ['mcq', 'tf', 'sa'].filter(k => list.includes(k));
+  return ok.length ? ok : ['mcq', 'sa'];
+}
+
+// How a chunk's question count is split between the chosen types (multiple-choice weighs most).
+const WEIGHT = { mcq: 3, tf: 1, sa: 1 };
+// ratio (optional): the visitor's share for each type in percent, e.g. {mcq: 50, tf: 20, sa: 30}.
+export function mix(target, types, ratio) {
+  const list = typesOf(types);
+  if (list === 'auto') return { auto: target };
+  const out = { mcq: 0, tf: 0, sa: 0 };
+  if (list.length === 1) { out[list[0]] = target; return out; }
+  const w = k => (ratio && ratio[k] > 0 ? ratio[k] : WEIGHT[k]);
+  const sum = list.reduce((n, k) => n + w(k), 0);
+  for (const k of list) out[k] = Math.max(1, Math.round(target * w(k) / sum));
+  // Fix rounding on the largest share so the total stays at target (never below 1).
+  const big = list.reduce((a, b) => (out[b] > out[a] ? b : a));
+  out[big] = Math.max(1, out[big] + target - list.reduce((n, k) => n + out[k], 0));
+  return out;
+}
+
+// Past exam papers, given once as a guide to the exam's style (and cached).
+function pastBlocks(opts, src) {
+  const past = (opts.pastSrcs || []).filter(p => p !== src);
+  if (!past.length) return [];
+  const blocks = [{ type: 'text', text: '=== EXAM INFORMATION: PAST EXAM PAPERS OR DESCRIPTIONS OF THE EXAM (style reference) ===' }];
+  for (const p of past) blocks.push(...buildContent(p, { from: 1, to: p.unitCount || 1 }, true));
+  blocks.push({ type: 'text', text: '=== END OF EXAM INFORMATION ===\n\n=== LECTURE MATERIAL ===', cache_control: { type: 'ephemeral' } });
+  return blocks;
+}
+
+function pastLines(opts, src) {
+  if (!(opts.pastSrcs || []).length) return '';
+  if (src && src.past) return '\nThis material is a past exam paper. Write new practice questions on the points it tests; you may reword its questions. If it only describes the exam (coverage, format, marks) and holds no subject matter, return an empty questions list.';
+  return '\nThe exam information above (past exam papers or a description of the exam) shows how this teacher sets exams. Follow its style: the question formats and their mix, how questions and options are worded, the number of options, the length and kind of answers expected, the difficulty, and the kind of points tested.' +
+    (opts.pastUse ? ' You may also draw on their content.' : ' Do not write questions about the content of the past papers: it is out of date. Take every question\'s subject matter from the lecture material only.');
+}
+
+/* ---------- reading the exam information ---------- */
+
+// The lecture files as a short list (headings or first words of each unit), so that the exam reading can
+// tell which pages belong to which chapter without reading the files themselves.
+export function lectureMap(sources) {
+  const unit = { pdf: 'p', pptx: 's', text: '¶', image: '' };
+  let out = '';
+  sources.forEach((src, i) => {
+    out += `\nFile ${i}: ${src.name} (${src.unitCount} ${UNIT_EN[src.kind]}${src.unitCount > 1 ? 's' : ''})\n`;
+    let lines = [];
+    if (src.kind === 'pdf') lines = (src.heads || []).map((h, k) => `${unit.pdf}${k + 1}: ${h || '(no text)'}`);
+    else if (src.kind === 'pptx') lines = src.slides.map(sl => `${unit.pptx}${sl.n}: ${(sl.title || sl.lines[0] || '(no text)').slice(0, 90)}`);
+    else if (src.kind === 'text') {
+      const few = src.paras.length <= 150;
+      lines = src.paras.filter(p => few || p.heading).map(p => `${unit.text}${p.n}: ${p.text.slice(0, few ? 60 : 90)}`);
+    } else lines = ['(one image)'];
+    out += lines.join('\n').slice(0, 9000) + '\n';
+  });
+  return out.slice(0, 30000);
+}
+
+// One short call: what the exam covers, its parts, and the mix of question types in each.
+async function readExam(ctx, opts, sources, signal) {
+  const content = [{ type: 'text', text: '=== EXAM INFORMATION ===' }];
+  for (const p of opts.pastSrcs) content.push(...buildContent(p, { from: 1, to: p.unitCount || 1 }, true));
+  content.push({ type: 'text', text: `=== END OF EXAM INFORMATION ===\n\n=== LECTURE FILES ===${lectureMap(sources)}=== END OF LECTURE FILES ===\n\nRead the exam information and map the lecture files onto it.` });
+  const params = {
+    model: opts.model,
+    max_tokens: 8000,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: EXAM_SCHEMA } },
+    system: [{ type: 'text', text: EXAM_PROMPT }],
+    messages: [{ role: 'user', content }],
+    ...(opts.server ? { sd_task: 'exam' } : {}),
+  };
+  const msg = await ctx.client.beta.messages.stream(params, { signal }).finalMessage();
+  const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+  return { exam: cleanExam(JSON.parse(text), sources), usage: msg.usage || {} };
+}
+
+// Keeps only what the plan can use: sections with sensible weights, and parts that point at real units.
+export function cleanExam(raw, sources) {
+  const num = x => (typeof x === 'number' && x > 0 && x < 10000 ? x : 0);
+  const sections = (Array.isArray(raw && raw.sections) ? raw.sections : [])
+    .map(x => ({ title: String((x && x.title) || '').trim().slice(0, 120), mcq: num(x && x.mcq_weight), tf: num(x && x.tf_weight), short: num(x && x.short_weight) }))
+    .filter(x => x.title).slice(0, 20);
+  const coverage = !!(raw && raw.coverage_stated) && sections.length > 0;
+  const parts = coverage && Array.isArray(raw.parts) ? raw.parts.filter(p => p && Number.isInteger(p.file) && sources[p.file] &&
+    Number.isInteger(p.from) && Number.isInteger(p.to) && Number.isInteger(p.section) && p.section >= -1 && p.section < sections.length)
+    .map(p => ({ file: p.file, from: Math.max(1, p.from), to: Math.min(sources[p.file].unitCount, p.to), section: p.section })).filter(p => p.from <= p.to) : [];
+  return { coverage, sections, parts, notes: String((raw && raw.notes) || '').trim().slice(0, 600) };
+}
+
+const weightOf = x => x.mcq + x.tf + x.short;
+// A section's type weights as the ratio the plan uses (percent), or null when the section names no type.
+function ratioFrom(x) {
+  const w = weightOf(x);
+  if (!w) return null;
+  const types = [['mcq', x.mcq], ['tf', x.tf], ['sa', x.short]].filter(([, v]) => v > 0);
+  return { types: types.map(([k]) => k), ratio: Object.fromEntries(types.map(([k, v]) => [k, Math.round(v * 100 / w)])) };
+}
+
+/**
+ * The chunk plan, shaped by the exam: ranges outside the coverage are left out, each section gets a share
+ * of the questions in proportion to its marks, and each chunk follows its section's mix of types (unless
+ * the visitor chose the types themselves). Returns {plan, skipped, missing}.
+ */
+export function examPlan(exam, sources, opts, maxPerCall) {
+  const plan = [], skipped = [];
+  const secs = exam ? exam.sections : [];
+  sources.forEach((src, i) => {
+    const assign = new Array(src.unitCount + 1).fill(null);
+    if (exam && exam.coverage && !src.past) for (const p of exam.parts) if (p.file === i) for (let u = p.from; u <= p.to; u++) assign[u] = p.section;
+    let a = 1;
+    while (a <= src.unitCount) {
+      let b = a;
+      while (b < src.unitCount && assign[b + 1] === assign[a]) b++;
+      if (assign[a] === -1) skipped.push(`${src.name}（${src.unitLabel} ${a}${b > a ? '–' + b : ''}）`);
+      else for (const job of planJobs(src, opts.density, maxPerCall, a, b)) plan.push({ src, srcIndex: i, job: { ...job, section: assign[a] } });
+      a = b + 1;
+    }
+  });
+  const missing = exam && exam.coverage ? secs.filter((_, k) => !plan.some(s => s.job.section === k)).map(x => x.title) : [];
+  // Balance the sections by their marks.
+  if (exam && exam.coverage && secs.length > 1 && secs.every(x => weightOf(x) > 0) && !missing.length) {
+    const known = plan.filter(s => s.job.section !== null);
+    const total = known.reduce((n, s) => n + s.job.target, 0);
+    const all = secs.reduce((n, x) => n + weightOf(x), 0);
+    secs.forEach((x, k) => {
+      const mine = known.filter(s => s.job.section === k);
+      const has = mine.reduce((n, s) => n + s.job.target, 0);
+      const f = (total * weightOf(x) / all) / has;
+      for (const s of mine) s.job.target = Math.max(2, Math.round(s.job.target * f));
+    });
+    // A chunk asked for more than one call can write is split into smaller ranges.
+    for (let k = plan.length - 1; k >= 0; k--) {
+      const s = plan[k], j = s.job;
+      if (j.target <= maxPerCall) continue;
+      const n = Math.min(Math.ceil(j.target / maxPerCall), j.to - j.from + 1);
+      const parts = [];
+      for (let m = 0; m < n; m++) {
+        const from = j.from + Math.floor((j.to - j.from + 1) * m / n), to = j.from + Math.floor((j.to - j.from + 1) * (m + 1) / n) - 1;
+        parts.push({ ...s, job: { ...j, from, to, target: Math.min(maxPerCall, Math.round(j.target / n)) } });
+      }
+      plan.splice(k, 1, ...parts);
+    }
+  }
+  // Follow the exam's mix of types when the visitor left the types to the exam.
+  if (exam && typesOf(opts.types) === 'auto') {
+    const sum = secs.reduce((t, x) => ({ title: '', mcq: t.mcq + x.mcq, tf: t.tf + x.tf, short: t.short + x.short }), { mcq: 0, tf: 0, short: 0 });
+    for (const s of plan) {
+      const r = ratioFrom(s.job.section !== null && secs[s.job.section] ? secs[s.job.section] : sum);
+      if (r) Object.assign(s.job, r);
+    }
+  }
+  return { plan, skipped, missing };
+}
+
+function examLines(exam, job) {
+  if (!exam || !exam.sections.length) return '';
+  const kinds = x => [x.mcq && `multiple-choice ${x.mcq}`, x.tf && `true/false ${x.tf}`, x.short && `short-answer ${x.short}`].filter(Boolean).join(', ');
+  let out = '\nExam outline (read from the exam information; numbers are marks or question counts): ' +
+    exam.sections.map((x, k) => `${k + 1}. ${x.title}${kinds(x) ? ` (${kinds(x)})` : ''}`).join('; ') + '.';
+  if (exam.notes) out += `\nFormat notes: ${exam.notes}`;
+  if (exam.coverage) {
+    out += job.section !== null && job.section !== undefined && exam.sections[job.section]
+      ? `\nThis range belongs to "${exam.sections[job.section].title}". Write questions only on what that part of the exam covers.`
+      : '\nWrite questions only on content within the exam coverage above; if nothing in this range is within it, return an empty questions list.';
+  }
+  return out;
 }
 
 const UNIT_EN = { pdf: 'page', pptx: 'slide', text: 'paragraph', image: 'image' };
 
-function buildContent(src, job) {
+function buildContent(src, job, noCache) {
   const blocks = [];
   if (src.kind === 'pdf') {
-    blocks.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: src.pdfBase64 }, title: src.name, cache_control: { type: 'ephemeral' } });
+    blocks.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: src.pdfBase64 }, title: src.name, ...(noCache ? {} : { cache_control: { type: 'ephemeral' } }) });
   } else if (src.kind === 'pptx') {
     let text = `File: ${src.name} (PowerPoint)\n`;
     let images = 0;
@@ -328,12 +506,14 @@ function instruction(src, job, opts) {
   const range = src.kind === 'pdf'
     ? `Write questions only about pages ${job.from}–${job.to} of the PDF above (page 1 is the first page of the file).`
     : src.kind === 'image' ? 'Write questions about the image above.' : `The material above is ${unit}s ${job.from}–${job.to}.`;
-  const m = mix(job.target, opts.types);
-  const ask = [m.mcq ? `${m.mcq} multiple-choice (type "mcq")` : '', m.sa ? `${m.sa} short-answer (type "short")` : ''].filter(Boolean).join(' and ');
+  const m = mix(job.target, job.types || opts.types, job.ratio || opts.ratio);
+  const ask = m.auto
+    ? `${m.auto} (choose the types "mcq", "tf" and "short" and their mix to match the exam information; for a format these cannot express, use the closest one: "short" for written answers, "mcq" for gap-fills with choices)`
+    : [m.mcq ? `${m.mcq} multiple-choice (type "mcq")` : '', m.tf ? `${m.tf} true/false (type "tf")` : '', m.sa ? `${m.sa} short-answer (type "short")` : ''].filter(Boolean).join(' and ');
   const amount = job.exact
     ? `Write exactly ${ask} questions: choose the points an exam is most likely to test across the whole range.`
     : `Write about ${ask} questions for this range. Write fewer if the range has less testable content; never pad with trivial questions.`;
-  return `${range}\nUse the ${unit} numbers for source.location.\n${amount}\n${languageLines(opts)}`;
+  return `${range}\nUse the ${unit} numbers for source.location.\n${amount}\n${languageLines(opts)}${pastLines(opts, src)}${examLines(opts.exam, job)}`;
 }
 
 /* ---------- calling Claude ---------- */
@@ -345,7 +525,7 @@ async function callClaude(ctx, src, job, opts, signal, onCount) {
     thinking: { type: 'adaptive' },
     output_config: { effort: opts.effort, format: { type: 'json_schema', schema: buildSchema(opts) } },
     system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
-    messages: [{ role: 'user', content: [...buildContent(src, job), { type: 'text', text: instruction(src, job, opts) }] }],
+    messages: [{ role: 'user', content: [...pastBlocks(opts, src), ...buildContent(src, job), { type: 'text', text: instruction(src, job, opts) }] }],
   };
   // Server-side fallback: if a safety classifier declines, the API retries on a fallback model in the same call.
   if (MODELS[opts.model] && MODELS[opts.model].fallback) {
@@ -378,8 +558,8 @@ async function runJob(ctx, src, job, opts, signal, onCount) {
     if (err instanceof GenError && err.code === 'max_tokens' && job.to > job.from) {
       const mid = Math.floor((job.from + job.to) / 2);
       const half = n => Math.max(3, Math.round(job.target * n / (job.to - job.from + 1)));
-      const a = { from: job.from, to: mid, target: half(mid - job.from + 1) };
-      const b = { from: mid + 1, to: job.to, target: half(job.to - mid) };
+      const a = { ...job, from: job.from, to: mid, target: half(mid - job.from + 1) };
+      const b = { ...job, from: mid + 1, to: job.to, target: half(job.to - mid) };
       return [...await runJob(ctx, src, a, opts, signal, onCount), ...await runJob(ctx, src, b, opts, signal, onCount)];
     }
     throw err;
@@ -398,6 +578,7 @@ export function normalizeQuestion(raw, srcIndex) {
   }
   if (!tr.ja && typeof raw.translation === 'string' && raw.translation.trim()) tr.ja = raw.translation.trim(); // older replies
   let body;
+  const otr = {};
   if (raw.type === 'short') {
     const m = typeof raw.model_answer === 'string' ? raw.model_answer.trim() : '';
     if (!m) return null;
@@ -406,12 +587,17 @@ export function normalizeQuestion(raw, srcIndex) {
   } else {
     if (!Array.isArray(raw.options)) return null;
     const o = raw.options.map(x => String(x).trim()).filter(Boolean);
-    if (o.length !== raw.options.length || o.length < 3 || o.length > 5) return null;
+    const tf = raw.type === 'tf';
+    if (o.length !== raw.options.length || (tf ? o.length !== 2 : o.length < 3 || o.length > 5)) return null;
     if (new Set(o.map(x => x.toLowerCase())).size !== o.length) return null;
     if (o.some(x => BANNED_OPTION.test(x))) return null;
     const a = raw.answer_index;
     if (!Number.isInteger(a) || a < 0 || a >= o.length) return null;
-    body = { k: 'mcq', o, a };
+    for (const l of TR_LANGS) {
+      const t = raw.option_translations && Array.isArray(raw.option_translations[l]) ? raw.option_translations[l].map(x => String(x).trim()) : [];
+      if (t.length === o.length && t.every(Boolean) && t.some((x, i) => x !== o[i])) otr[l] = t;
+    }
+    body = { k: tf ? 'tf' : 'mcq', o, a, ...(Object.keys(otr).length ? { otr } : {}) };
   }
   const s = raw.source || {};
   return {
@@ -445,6 +631,13 @@ export async function generate(files, opts, onProgress, signal) {
   const sources = [];
   const failures = [];
   const lim = opts.limits || {};
+  // Past exam papers: read once; used as a style guide in every call, and as material too when opts.pastUse.
+  opts = { ...opts, pastSrcs: [] };
+  for (const file of opts.pastFiles || []) {
+    onProgress({ stage: 'read', file: file.name });
+    try { opts.pastSrcs.push(Object.assign(await parseFile(file), { past: true })); } catch (err) { failures.push({ file: file.name, message: err.message }); }
+  }
+  if (typesOf(opts.types) === 'auto' && !opts.pastSrcs.length) opts.types = ['mcq', 'sa'];
   const skippedFiles = lim.files ? files.slice(lim.files).map(f => f.name) : [];
   if (lim.files) files = files.slice(0, lim.files);
   for (const file of files) {
@@ -455,13 +648,33 @@ export async function generate(files, opts, onProgress, signal) {
       failures.push({ file: file.name, message: err.message });
     }
   }
-  if (!sources.length) return { sources, questions: [], usage: {}, failures };
+  if (!sources.length && !(opts.pastUse && opts.pastSrcs.length)) return { sources, questions: [], usage: {}, failures };
 
   const ctx = await deps.createClient(opts.apiKey, opts.server);
-  let plan = sources.flatMap((src, i) => planJobs(src, opts.density, opts.server ? SERVER_MAX_PER_CALL : MAX_PER_CALL).map(job => ({ src, srcIndex: i, job })));
+  const usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  const addUsage = u => { for (const key of Object.keys(usage)) usage[key] += u[key] || 0; };
+  // Read the exam information first: what it covers, its parts and their mix of question types.
+  if (opts.pastSrcs.length && sources.length) {
+    onProgress({ stage: 'exam', file: opts.pastSrcs.map(p => p.name).join('、') });
+    try {
+      const r = await readExam(ctx, opts, sources, signal);
+      opts.exam = r.exam;
+      addUsage(r.usage);
+    } catch (err) {
+      if (err instanceof ctx.Anthropic.APIUserAbortError || (signal && signal.aborted)) return { sources: [], questions: [], usage, failures };
+      failures.push({ file: '試験の説明・過去問', message: '範囲や配点を読み取れなかったので、形式だけ参考にしました。（' + explainError(err, ctx.Anthropic) + '）' });
+    }
+  }
+  if (opts.pastUse) sources.push(...opts.pastSrcs);
+
+  const shaped = examPlan(opts.exam, sources, opts, opts.server ? SERVER_MAX_PER_CALL : MAX_PER_CALL);
+  let plan = shaped.plan;
+  if (!plan.length) {
+    failures.push({ file: '', message: '入れた資料に、試験範囲に入る部分が見つかりませんでした。試験範囲の章のスライドを入れてください。' });
+    return { sources: [], questions: [], usage, failures, exam: examSummary(opts.exam, shaped, [], plan) };
+  }
   const possible = plan.reduce((n, s) => n + s.job.target, 0);
   if (lim.questions) plan = [{ ...plan[0], job: { ...plan[0].job, target: lim.questions, exact: true } }];
-  const usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const questions = [];
 
   // Several calls run at once (through the server; with the visitor's own key they stay one at a time
@@ -520,12 +733,14 @@ export async function generate(files, opts, onProgress, signal) {
     };
     pump();
   });
+  const perJob = [];
   for (const [k, parts] of results.entries()) {
+    perJob[k] = 0;
     for (const part of parts || []) {
-      for (const key of Object.keys(usage)) usage[key] += part.usage[key] || 0;
+      addUsage(part.usage);
       for (const raw of part.questions) {
         const q = normalizeQuestion(raw, plan[k].srcIndex);
-        if (q) questions.push(q);
+        if (q) { questions.push(q); perJob[k]++; }
       }
     }
   }
@@ -533,7 +748,18 @@ export async function generate(files, opts, onProgress, signal) {
   const slim = sources.map(s => ({ name: s.name, kind: s.kind, unitLabel: s.unitLabel, unitCount: s.unitCount }));
   if (lim.questions) questions.splice(lim.questions);
   const limited = lim.questions || skippedFiles.length ? { skippedFiles, possible, more: Math.max(0, possible - questions.length) } : null;
-  return { sources: slim, questions, usage, failures, limited };
+  return { sources: slim, questions, usage, failures, limited, exam: examSummary(opts.exam, shaped, perJob, plan) };
+}
+
+// What the exam reading found and how it shaped the run, for the result screen.
+function examSummary(exam, shaped, perJob, plan) {
+  if (!exam) return null;
+  return {
+    coverage: exam.coverage,
+    sections: exam.sections.map((x, k) => ({ ...x, made: plan.reduce((n, s, j) => n + (s.job.section === k ? perJob[j] || 0 : 0), 0) })),
+    skipped: shaped.skipped,
+    missing: shaped.missing,
+  };
 }
 
 // Errors the Slide Drill server raises itself (sign-in, limits) carry a type starting with "sd_".
@@ -584,7 +810,9 @@ export function manualPrompt(opts) {
   src.properties.file = { type: 'string' };
   src.required.unshift('file');
   const per = DENSITY[opts.density] || 2;
-  const kinds = opts.types === 'mcq' ? 'All questions are multiple-choice.' : opts.types === 'sa' ? 'All questions are short-answer.' : 'About three in four are multiple-choice and one in four is short-answer.';
+  const t = typesOf(opts.types);
+  const name = { mcq: 'multiple-choice ("mcq")', tf: 'true/false ("tf")', sa: 'short-answer ("short")' };
+  const kinds = t === 'auto' || t.length === 3 ? 'Mix multiple-choice, true/false and short-answer questions, mostly multiple-choice.' : t.length === 1 ? `All questions are ${name[t[0]]}.` : `Mix ${t.map(k => name[k]).join(' and ')} questions${t.includes('mcq') ? ', mostly multiple-choice' : ''}.`;
   return `${SYSTEM_PROMPT}
 
 Task

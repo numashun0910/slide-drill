@@ -108,6 +108,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible{outline:2px so
 .drop.over{border-color:var(--brass); background:var(--surface)}
 .drop input{position:absolute; width:1px; height:1px; opacity:0}
 .drop span{font-size:.85rem; color:var(--muted)}
+.drop-sm{padding:18px 16px; margin-top:8px}
+.ratio{position:relative; display:flex; height:46px; border-radius:8px; border:1px solid var(--line); overflow:visible; touch-action:none; user-select:none}
+.ratio-seg{display:grid; place-content:center; text-align:center; min-width:0; overflow:hidden; font-size:.78rem; line-height:1.25; transition:width .08s}
+.ratio-seg:first-child{border-radius:7px 0 0 7px} .ratio-seg:last-of-type{border-radius:0 7px 7px 0}
+.ratio-seg b{font-weight:600; white-space:nowrap} .ratio-seg span{font-family:var(--f-mono); font-size:.74rem}
+.r-mcq{background:var(--due-soft); color:var(--due)} .r-tf{background:var(--warn-soft); color:var(--warn)} .r-sa{background:var(--ok-soft); color:var(--ok)}
+.ratio-h{position:absolute; top:-5px; bottom:-5px; width:22px; margin-left:-11px; cursor:ew-resize; display:grid; place-items:center; outline:none}
+.ratio-h::before{content:""; width:6px; height:100%; border-radius:3px; background:var(--ink); box-shadow:0 0 0 2px var(--surface)}
+.ratio-h:focus-visible::before{box-shadow:0 0 0 2px var(--surface), 0 0 0 4px var(--brass)}
 .file-list{list-style:none; margin:0; padding:0; display:grid; gap:6px}
 .file-list li{display:grid; grid-template-columns:1fr auto auto; gap:10px; align-items:center; font-size:.88rem; padding:6px 10px; border:1px solid var(--line); border-radius:8px}
 .fname{min-width:0; overflow-wrap:anywhere}
@@ -184,6 +193,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible{outline:2px so
 .opts{display:grid; gap:8px; list-style:none; margin:0; padding:0}
 .opt{width:100%; display:grid; grid-template-columns:26px 1fr auto; gap:12px; align-items:start; text-align:left; font:inherit; font-size:.96rem; line-height:1.5; color:var(--ink); background:var(--sunk); border:1px solid var(--line); border-radius:8px; padding:11px 14px; cursor:pointer; transition:border-color .12s, background-color .12s}
 .opt-t{min-width:0; overflow-wrap:anywhere}
+.exam-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+  .exam-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+  .exam-list span { color: var(--muted); font-size: .92em; }
+  .opt-tr{display:block; margin-top:3px; font-size:.84rem; line-height:1.45; color:var(--muted)}
 .opt:hover:not(:disabled){border-color:var(--brass)}
 .opt:disabled{cursor:default}
 .opt .k{font-family:var(--f-mono); font-size:.78rem; width:26px; height:26px; display:grid; place-items:center; border:1px solid var(--line); border-radius:5px; background:var(--surface); color:var(--muted)}
