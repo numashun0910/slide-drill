@@ -3,6 +3,7 @@ import { MODELS, DENSITY, TR_LANGS, generate, testKey, manualPrompt, parseManual
 import { currentLang } from './i18n.js';
 import { PRICE, FREE_LIMITS, PRO_LIMITS, API_BASE, SERVER_MODEL, account, planOf, limitsOf, usesOwnKey, checkoutReady } from './service.js';
 import { initAccount, signIn, signOut, accessToken, usedToday, openBilling, pendingInvite, redeem } from './account.js';
+import { maybeStartTour, initHelpButton } from './tour.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -319,6 +320,7 @@ async function renderHome() {
   pdrop.ondrop = e => { e.preventDefault(); pdrop.classList.remove('over'); addPast(e.dataTransfer.files); };
   renderFileList();
   renderPastList();
+  maybeStartTour();
 }
 
 function deckCard(d) {
@@ -1305,6 +1307,7 @@ window.addEventListener('langchange', e => {
   render();
 });
 window.addEventListener('hashchange', render);
+initHelpButton();
 setAccountNav();
 render();
 // When the sign-in state arrives or changes, redraw the screens that depend on it.
