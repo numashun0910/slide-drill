@@ -57,7 +57,7 @@ const T = [
   ['「{t}」の問題を作っています。', 'Making questions for "{t}".', 'Sedang membuat soalan untuk "{t}".', '正在为“{t}”出题。'],
   ['進み具合を見る', 'See progress', 'Lihat kemajuan', '查看进度'],
   ['ここに授業のファイルをドロップ', 'Drop your lecture files here', 'Lepaskan fail kuliah anda di sini', '把课件文件拖到这里'],
-  ['またはクリックして選ぶ（PDF・PPTX・DOCX・TXT・MD・画像）。1つの授業のファイルをまとめて入れると、1つの問題集になります。', 'or click to choose (PDF, PPTX, DOCX, TXT, MD, images). Files for one class added together become one question set.', 'atau klik untuk memilih (PDF, PPTX, DOCX, TXT, MD, imej). Fail untuk satu kelas yang dimasukkan bersama menjadi satu set soalan.', '或点击选择（PDF、PPTX、DOCX、TXT、MD、图片）。把同一门课的文件一起放入，会合成一个题集。'],
+  ['またはクリックして選ぶ（PDF・PowerPoint・Word・テキスト・画像）。1つの授業のファイルをまとめて入れると、1つの問題集になります。', 'or click to choose (PDF, PowerPoint, Word, text, images). Files for one class added together become one question set.', 'atau klik untuk memilih (PDF, PowerPoint, Word, teks, imej). Fail untuk satu kelas yang dimasukkan bersama menjadi satu set soalan.', '或点击选择（PDF、PowerPoint、Word、文本、图片）。同一门课的文件一起放入，会生成一套题目。'],
   ['作り方の設定', 'Options', 'Pilihan', '生成选项'],
   ['{a} · {b} · 訳：{c} · 解説：{d}', '{a} · {b} · Translation: {c} · Explanations: {d}', '{a} · {b} · Terjemahan: {c} · Penjelasan: {d}', '{a} · {b} · 翻译：{c} · 解析：{d}'],
   ['問題集の名前', 'Name of the question set', 'Nama set soalan', '题集名称'],
@@ -180,8 +180,12 @@ const T = [
   ['利用量の上限（レート制限）に達しました。1〜2分待ってから、もう一度生成してください。', 'The rate limit was reached. Wait a minute or two and try again.', 'Had kadar telah dicapai. Tunggu seminit dua dan cuba lagi.', '已达到速率限制。请等待一两分钟后重试。'],
   ['Anthropic の API に接続できませんでした。ネット接続を確認してください。', 'Could not connect to the Anthropic API. Check your internet connection.', 'Tidak dapat menyambung ke API Anthropic. Semak sambungan internet anda.', '无法连接 Anthropic API。请检查网络连接。'],
   ['この範囲は安全上の理由で問題を作れませんでした。', 'Questions could not be made for this part for safety reasons.', 'Soalan tidak dapat dibuat untuk bahagian ini atas sebab keselamatan.', '出于安全原因，无法为这一部分出题。'],
-  ['{f}：対応していない形式です（PDF / PPTX / DOCX / TXT / MD / 画像に対応）。', '{f}: this format is not supported (PDF, PPTX, DOCX, TXT, MD and images are).', '{f}: format ini tidak disokong (PDF, PPTX, DOCX, TXT, MD dan imej disokong).', '{f}：不支持此格式（支持 PDF、PPTX、DOCX、TXT、MD 和图片）。'],
-  ['{f}：この形式は直接読めません。PowerPoint・Keynote・Word で PDF（または .pptx / .docx）に書き出してから入れてください。', '{f}: this format cannot be read directly. Export it as PDF (or .pptx / .docx) from PowerPoint, Keynote or Word first.', '{f}: format ini tidak boleh dibaca terus. Eksport sebagai PDF (atau .pptx / .docx) daripada PowerPoint, Keynote atau Word dahulu.', '{f}：无法直接读取此格式。请先用 PowerPoint、Keynote 或 Word 导出为 PDF（或 .pptx / .docx）。'],
+  ['{f}：対応していない形式です（PDF / PowerPoint / Word / テキスト / 画像に対応）。', '{f}: this format is not supported (PDF, PowerPoint, Word, text and images are).', '{f}: format ini tidak disokong (PDF, PowerPoint, Word, teks dan imej disokong).', '{f}：不支持此格式（支持 PDF、PowerPoint、Word、文本和图片）。'],
+  ['{f}：Keynote・Pages のファイルは直接読めません。「ファイル」→「書き出す」で PDF にしてから入れてください。', '{f}: Keynote and Pages files cannot be read directly. Use File → Export To → PDF first.', '{f}: fail Keynote dan Pages tidak boleh dibaca terus. Gunakan Fail → Eksport → PDF dahulu.', '{f}：无法直接读取 Keynote 和 Pages 文件。请先用“文件”→“导出为”→ PDF。'],
+  ['{f}：パスワード付きのファイルは読めません。パスワードを外すか、PDF に書き出してから入れてください。', '{f}: password-protected files cannot be read. Remove the password or export it to PDF first.', '{f}: fail yang dilindungi kata laluan tidak boleh dibaca. Buang kata laluan atau eksport ke PDF dahulu.', '{f}：无法读取有密码保护的文件。请先去掉密码或导出为 PDF。'],
+  ['{f}：文字が見つかりませんでした。画像だけのスライドは PDF に書き出すと読めます。', '{f}: no text was found. Slides that are only pictures can be read once exported to PDF.', '{f}: tiada teks ditemui. Slaid yang hanya mengandungi gambar boleh dibaca selepas dieksport ke PDF.', '{f}：未找到文字。只有图片的幻灯片导出为 PDF 后即可读取。'],
+  ['{f}：このファイルを読めませんでした。PDF に書き出してから入れてください。', '{f}: this file could not be read. Export it to PDF first.', '{f}: fail ini tidak dapat dibaca. Eksport ke PDF dahulu.', '{f}：无法读取此文件。请先导出为 PDF。'],
+  ['{f}：OpenDocument ファイルとして読めませんでした。', '{f}: could not be read as an OpenDocument file.', '{f}: tidak dapat dibaca sebagai fail OpenDocument.', '{f}：无法作为 OpenDocument 文件读取。'],
   ['{f}：PDF が大きすぎます（22MB まで）。ページを分けて書き出してください。', '{f}: the PDF is too large (22 MB maximum). Export it in smaller parts.', '{f}: PDF terlalu besar (maksimum 22 MB). Eksport dalam bahagian yang lebih kecil.', '{f}：PDF 太大（上限 22MB）。请分成几部分导出。'],
   ['{f}：文字が見つかりませんでした。', '{f}: no text was found.', '{f}: tiada teks ditemui.', '{f}：未找到文字。'],
   // question set page
@@ -343,8 +347,8 @@ const T = [
   ['Mr.MCQuuu へようこそ', 'Welcome to Mr.MCQuuu', 'Selamat datang ke Mr.MCQuuu', '欢迎使用 Mr.MCQuuu'],
   ['授業のスライドから、テスト対策の問題集を作るアプリです。使い方を7ステップで紹介します（1分ほど）。', 'This app turns your lecture slides into practice questions for your exams. Here is how it works in 7 steps (about a minute).', 'Aplikasi ini menukar slaid kuliah anda kepada soalan latihan untuk peperiksaan. Berikut cara menggunakannya dalam 7 langkah (kira-kira seminit).', '这个应用把课程幻灯片变成备考练习题。下面用 7 步介绍用法（约 1 分钟）。'],
   ['授業のファイルをここに入れる', 'Put your lecture files here', 'Letakkan fail kuliah anda di sini', '把课程文件放在这里'],
-  ['PDF・PowerPoint（.pptx）・Word・画像に対応しています。1つの授業や章のファイルをまとめて入れると、1つの問題集になります。', 'PDF, PowerPoint (.pptx), Word and images work. Files you add together for one lecture or chapter become one question set.', 'PDF, PowerPoint (.pptx), Word dan imej boleh digunakan. Fail yang ditambah bersama untuk satu kuliah atau bab menjadi satu set soalan.', '支持 PDF、PowerPoint（.pptx）、Word 和图片。一起放入同一堂课或同一章的文件，会做成一套题。'],
-  ['.ppt や Keynote はそのまま読めません。PDF に書き出してから入れてください。', '.ppt and Keynote files cannot be read directly. Export them to PDF first.', 'Fail .ppt dan Keynote tidak boleh dibaca terus. Eksport ke PDF dahulu.', '.ppt 和 Keynote 无法直接读取，请先导出为 PDF。'],
+  ['PDF・PowerPoint（.pptx / .ppt）・Word（.docx / .doc）・画像に対応しています。1つの授業や章のファイルをまとめて入れると、1つの問題集になります。', 'PDF, PowerPoint (.pptx / .ppt), Word (.docx / .doc) and images work. Files you add together for one lecture or chapter become one question set.', 'PDF, PowerPoint (.pptx / .ppt), Word (.docx / .doc) dan imej boleh digunakan. Fail yang ditambah bersama untuk satu kuliah atau bab menjadi satu set soalan.', '支持 PDF、PowerPoint（.pptx / .ppt）、Word（.docx / .doc）和图片。为同一节课或同一章一起放入的文件，会生成一套题目。'],
+  ['古い .ppt / .doc は文字だけを読みます。図や写真も使いたいときと、Keynote・Pages のファイルは、PDF に書き出してから入れてください。', 'Old .ppt / .doc files are read as text only. To include diagrams and photos, or for Keynote and Pages files, export to PDF first.', 'Fail .ppt / .doc lama dibaca sebagai teks sahaja. Untuk memasukkan rajah dan foto, atau untuk fail Keynote dan Pages, eksport ke PDF dahulu.', '旧版 .ppt / .doc 只读取文字。如需包含图表和照片，或是 Keynote、Pages 文件，请先导出为 PDF。'],
   ['試験の情報があれば、こちらへ（任意）', 'Exam details, if you have them (optional)', 'Maklumat peperiksaan, jika ada (pilihan)', '如果有考试信息，放这里（可选）'],
   ['過去問や、試験範囲・形式がわかるもの（黒板の写真、シラバスなど）を入れると、範囲外の章を外し、形式と配点に合わせて問題を作ります。', 'Add past papers or anything that shows the exam coverage and format (a photo of the board, the syllabus). Chapters outside the coverage are left out, and the questions follow the format and marks.', 'Tambah kertas soalan lepas atau apa-apa yang menunjukkan skop dan format peperiksaan (gambar papan tulis, silibus). Bab di luar skop tidak digunakan, dan soalan mengikut format serta markah.', '放入往年试题或能看出考试范围和题型的资料（黑板照片、课程大纲等），就会去掉范围外的章节，并按题型和分值出题。'],
   ['過去問の中身は古いこともあるので、「中身からも作る？」は「作らない」のままがおすすめです。', 'Past papers can be out of date, so we suggest leaving "Also make questions from the content?" at No.', 'Kertas soalan lepas mungkin sudah lapuk, jadi kami cadangkan biarkan "Buat soalan daripada kandungan juga?" pada Tidak.', '往年试题的内容可能已经过时，建议“也根据内容出题吗？”保持“不用”。'],
@@ -410,6 +414,7 @@ const T = [
   ['割合 {x}', 'Mix: {x}', 'Nisbah: {x}', '比例：{x}'],
   ['{n} 問できました', '{n} questions made', '{n} soalan dibuat', '已出 {n} 题'],
   ['試験範囲は書かれていなかったので、形式だけ合わせました。', 'The coverage was not stated, so only the format was matched.', 'Skop tidak dinyatakan, jadi hanya format yang disamakan.', '没有写考试范围，所以只对齐了题型。'],
+  ['過去問によく出る型の問題を中心に作りました。', 'Questions focus on the kinds that come up most in the past papers.', 'Soalan memberi tumpuan kepada jenis yang paling kerap keluar dalam kertas lepas.', '题目以历年试题中最常见的题型为主。'],
   ['試験範囲外なので使わなかった部分：', 'Left out as outside the coverage: ', 'Tidak digunakan kerana di luar skop: ', '不在考试范围内、未使用的部分：'],
   ['資料が見つからなかった範囲：', 'No material found for: ', 'Tiada bahan ditemui untuk: ', '没有找到资料的范围：'],
   ['。この章のスライドも入れると、そこからも問題を作れます。', '. Add the slides for it to get questions on it too.', '. Tambah slaid bab itu untuk mendapat soalan daripadanya juga.', '。放入这一章的幻灯片，也能从中出题。'],
@@ -526,10 +531,16 @@ function paintButtons() {
   document.querySelectorAll('.langs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
 }
 
+// Whether the visitor has picked a language yet (otherwise it was guessed from the browser).
+export function langChosen() {
+  try { return LANGS.includes(localStorage.getItem(KEY)); } catch (e) { return true; }
+}
+
 export function setLang(next) {
-  if (!LANGS.includes(next) || next === lang) return;
+  if (!LANGS.includes(next)) return;
+  try { localStorage.setItem(KEY, next); } catch (e) {}
+  if (next === lang) return;
   lang = next;
-  try { localStorage.setItem(KEY, lang); } catch (e) {}
   paintButtons();
   walk(document.body);
   window.dispatchEvent(new CustomEvent('langchange', { detail: { lang } }));

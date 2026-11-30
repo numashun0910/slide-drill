@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { currentLang, langChosen, setLang } from './i18n.js';
 // First-visit tour: seven steps that light up the parts of the home screen a new visitor needs.
 // It starts once on the first visit to the home screen, and again from the "?" button at any time.
 // The texts are Japanese; i18n.js translates them like the rest of the page.
@@ -13,8 +14,8 @@ const STEPS = [
   {
     target: '#drop',
     title: '授業のファイルをここに入れる',
-    body: 'PDF・PowerPoint（.pptx）・Word・画像に対応しています。1つの授業や章のファイルをまとめて入れると、1つの問題集になります。',
-    note: '.ppt や Keynote はそのまま読めません。PDF に書き出してから入れてください。',
+    body: 'PDF・PowerPoint（.pptx / .ppt）・Word（.docx / .doc）・画像に対応しています。1つの授業や章のファイルをまとめて入れると、1つの問題集になります。',
+    note: '古い .ppt / .doc は文字だけを読みます。図や写真も使いたいときと、Keynote・Pages のファイルは、PDF に書き出してから入れてください。',
   },
   {
     target: '#drop-past',
@@ -64,7 +65,64 @@ let offered = false;
 export function maybeStartTour() {
   if (offered || root || done()) return;
   offered = true;
-  setTimeout(() => { if ((location.hash || '#/').replace(/^#\/?/, '') === '') startTour(); else offered = false; }, 700);
+  setTimeout(async () => {
+    if ((location.hash || '#/').replace(/^#\/?/, '') !== '') { offered = false; return; }
+    // A first visitor picks the language first, so the tour is in a language they can read.
+    if (!langChosen()) { await pickLanguage(); await new Promise(r => setTimeout(r, 300)); }
+    startTour();
+  }, 700);
+}
+
+// The first screen: choose the main language. Each choice is written in its own language.
+const LANG_CHOICES = [
+  ['ja', '日本語', 'Japanese'], ['en', 'English', 'English'], ['ms', 'Bahasa Melayu', 'Malay'], ['zh', '中文（简体）', 'Chinese (Simplified)'],
+];
+function pickLanguage() {
+  return new Promise(resolve => {
+    const guess = currentLang();
+    const box = document.createElement('div');
+    box.className = 'tour on centered lang-pick';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'lang-pick-h');
+    box.dataset.noi18n = '';
+    box.innerHTML = `<div class="tour-spot" aria-hidden="true"></div>
+      <div class="tour-card enter">
+        <p class="tour-step">Mr.MCQuuu</p>
+        <h2 id="lang-pick-h">言語を選んでください<br>Choose your language</h2>
+        <p class="tour-body lang-sub">Pilih bahasa · 选择语言</p>
+        <div class="lang-list">${LANG_CHOICES.map(([k, name, en]) => `<button type="button" class="lang-opt${k === guess ? ' is-guess' : ''}" data-pick="${k}" lang="${k === 'zh' ? 'zh-Hans' : k}"><b>${name}</b>${name !== en ? `<span lang="en">${en}</span>` : ''}${icon('chevRight')}</button>`).join('')}</div>
+        <p class="hint lang-later"><span>あとで右上から変えられます · You can change it later at the top right.</span></p>
+      </div>`;
+    const spot = box.querySelector('.tour-spot');
+    Object.assign(spot.style, { top: '50%', left: '50%', width: '0px', height: '0px' });
+    document.body.appendChild(box);
+    document.body.classList.add('touring');
+    const btns = [...box.querySelectorAll('.lang-opt')];
+    const keep = e => {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const i = btns.indexOf(document.activeElement);
+        btns[(i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const i = btns.indexOf(document.activeElement);
+        btns[(i + (e.key === 'ArrowUp' ? -1 : 1) + btns.length) % btns.length].focus();
+      }
+      e.stopPropagation();
+    };
+    document.addEventListener('keydown', keep, true);
+    box.addEventListener('click', e => {
+      const b = e.target.closest('[data-pick]');
+      if (!b) return;
+      document.removeEventListener('keydown', keep, true);
+      document.body.classList.remove('touring');
+      box.remove();
+      setLang(b.dataset.pick);
+      resolve();
+    });
+    (box.querySelector('.is-guess') || btns[0]).focus({ preventScroll: true });
+  });
 }
 
 export async function startTour() {

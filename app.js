@@ -267,10 +267,10 @@ async function renderHome() {
     ${running ? `<section class="panel notice"><p><b>「${esc(genJob.title)}」の問題を作っています。</b></p><div class="row-btns"><a class="btn" href="#/new">進み具合を見る</a></div></section>` : `
     <section class="panel">
       <label class="drop" id="drop" for="file-input">
-        <input type="file" id="file-input" multiple accept=".pdf,.pptx,.docx,.txt,.md,.png,.jpg,.jpeg,.webp,.gif">
+        <input type="file" id="file-input" multiple accept=".pdf,.pptx,.ppt,.pps,.odp,.docx,.doc,.odt,.txt,.md,.png,.jpg,.jpeg,.webp,.gif">
         ${icon('upload', 'ic-lg')}
         <b>ここに授業のファイルをドロップ</b>
-        <span>またはクリックして選ぶ（PDF・PPTX・DOCX・TXT・MD・画像）。1つの授業のファイルをまとめて入れると、1つの問題集になります。</span>
+        <span>またはクリックして選ぶ（PDF・PowerPoint・Word・テキスト・画像）。1つの授業のファイルをまとめて入れると、1つの問題集になります。</span>
       </label>
       <ul class="file-list" id="file-list"></ul>
       <p class="plan-line" id="plan-line"></p>
@@ -279,7 +279,7 @@ async function renderHome() {
       <h2>過去問・試験の説明（任意）</h2>
       <p class="hint">過去問や、試験の範囲・形式・配点の説明（黒板の写真、シラバスの PDF など）を入れると、それに合わせて問題を作ります。範囲外の章は使わず、形式の割合と章ごとの配点もそろえます。</p>
       <label class="drop drop-sm" id="drop-past" for="past-input">
-        <input type="file" id="past-input" multiple accept=".pdf,.pptx,.docx,.txt,.md,.png,.jpg,.jpeg,.webp,.gif">
+        <input type="file" id="past-input" multiple accept=".pdf,.pptx,.ppt,.pps,.odp,.docx,.doc,.odt,.txt,.md,.png,.jpg,.jpeg,.webp,.gif">
         ${icon('exam', 'ic-lg')}
         <b>ここに過去問・試験の説明をドロップ</b>
         <span>またはクリックして選ぶ（授業のファイルとは別にします）</span>
@@ -518,6 +518,7 @@ function renderGen() {
   const examPanel = ex ? `<section class="panel"><h2>試験の説明から読み取った内容</h2>
       <ul class="exam-list">${ex.sections.map(x => `<li><b data-noi18n>${esc(x.title)}</b>${kindsOf(x) ? `<span>割合 ${kindsOf(x)}</span>` : ''}${ex.coverage ? `<span>${x.made} 問できました</span>` : ''}</li>`).join('')}</ul>
       ${!ex.coverage ? '<p class="hint">試験範囲は書かれていなかったので、形式だけ合わせました。</p>' : ''}
+      ${ex.styles && ex.styles.length ? '<p class="hint">過去問によく出る型の問題を中心に作りました。</p>' : ''}
       ${ex.skipped.length ? `<p class="hint">試験範囲外なので使わなかった部分：<span data-noi18n>${esc(ex.skipped.join('、'))}</span></p>` : ''}
       ${ex.missing.length ? `<p class="hint">資料が見つからなかった範囲：<span data-noi18n>${esc(ex.missing.join('、'))}</span>。この章のスライドも入れると、そこからも問題を作れます。</p>` : ''}
     </section>` : '';
