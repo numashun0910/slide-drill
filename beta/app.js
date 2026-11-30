@@ -4,6 +4,9 @@ import { currentLang } from './i18n.js';
 import { PRICE, FREE_LIMITS, PRO_LIMITS, API_BASE, SERVER_MODEL, account, planOf, limitsOf, usesOwnKey, checkoutReady } from './service.js';
 import { initAccount, signIn, signOut, accessToken, usedToday, openBilling, pendingInvite, redeem } from './account.js';
 import { maybeStartTour, initHelpButton } from './tour.js';
+import { icon, paintIcons } from './icons.js';
+import { dayKey, fromKey, addDays, daysUntil, countdownLabel, progressOf, buildPlan, idsForTask } from './plan.js';
+import { openCalendar } from './calendar.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -126,10 +129,11 @@ async function save(deck) {
 function armed(btn, label) {
   if (btn.dataset.armed) return true;
   btn.dataset.armed = '1';
-  const old = btn.textContent;
-  btn.textContent = label;
+  const old = btn.innerHTML;
+  const ic = btn.querySelector(':scope > svg.ic');
+  btn.innerHTML = (ic ? ic.outerHTML : '') + esc(label);
   btn.classList.add('armed');
-  setTimeout(() => { delete btn.dataset.armed; btn.textContent = old; btn.classList.remove('armed'); }, 4000);
+  setTimeout(() => { delete btn.dataset.armed; btn.innerHTML = old; btn.classList.remove('armed'); }, 4000);
   return false;
 }
 
@@ -251,7 +255,8 @@ function optsSummary() {
 }
 
 async function renderHome() {
-  const list = (await decks.all()).sort((a, b) => (b.lastStudied || b.createdAt) - (a.lastStudied || a.createdAt));
+  const upcoming = d => { const n = daysUntil(d.exam); return n != null && n >= 0 ? n : Infinity; };
+  const list = (await decks.all()).sort((a, b) => upcoming(a) - upcoming(b) || (b.lastStudied || b.createdAt) - (a.lastStudied || a.createdAt));
   const running = genJob && genJob.running;
   view.innerHTML = `
     <section class="hero">
@@ -263,6 +268,7 @@ async function renderHome() {
     <section class="panel">
       <label class="drop" id="drop" for="file-input">
         <input type="file" id="file-input" multiple accept=".pdf,.pptx,.docx,.txt,.md,.png,.jpg,.jpeg,.webp,.gif">
+        ${icon('upload', 'ic-lg')}
         <b>ここに授業のファイルをドロップ</b>
         <span>またはクリックして選ぶ（PDF・PPTX・DOCX・TXT・MD・画像）。1つの授業のファイルをまとめて入れると、1つの問題集になります。</span>
       </label>
@@ -274,6 +280,7 @@ async function renderHome() {
       <p class="hint">過去問や、試験の範囲・形式・配点の説明（黒板の写真、シラバスの PDF など）を入れると、それに合わせて問題を作ります。範囲外の章は使わず、形式の割合と章ごとの配点もそろえます。</p>
       <label class="drop drop-sm" id="drop-past" for="past-input">
         <input type="file" id="past-input" multiple accept=".pdf,.pptx,.docx,.txt,.md,.png,.jpg,.jpeg,.webp,.gif">
+        ${icon('exam', 'ic-lg')}
         <b>ここに過去問・試験の説明をドロップ</b>
         <span>またはクリックして選ぶ（授業のファイルとは別にします）</span>
       </label>
@@ -281,7 +288,7 @@ async function renderHome() {
       <div class="field" id="past-use" hidden><span>過去問の中身からも問題を作る？</span><div class="chips">${chip('pastUse', 'off', '作らない（形式だけ参考にする）', !settings.pastUse)}${chip('pastUse', 'on', '作る', !!settings.pastUse)}</div></div>
     </section>
     <details class="panel opts" id="opts">
-      <summary><h2>作り方の設定</h2><span class="hint" id="opts-sum">${esc(optsSummary())}</span></summary>
+      <summary><h2 class="with-ic">${icon('sliders')}<span>作り方の設定</span></h2><span class="hint" id="opts-sum">${esc(optsSummary())}</span></summary>
       <label class="field"><span>問題集の名前</span><input id="deck-title" type="text" placeholder="空欄なら最初のファイル名"></label>
       <div class="field"><span>問題の種類（複数選べます）</span><div class="chips" id="type-chips">${typeChips()}</div></div>
       <div id="ratio-box">${ratioHtml()}</div>
@@ -298,9 +305,9 @@ async function renderHome() {
       <p><b>問題を作るには、ログインが必要です（無料）。</b></p>
       <div class="row-btns"><a class="btn" href="#/account">ログインする</a></div>
     </section>` : ''}
-    <div class="actions"><button type="button" class="btn big" id="go" data-act="generate" disabled>問題を作る</button></div>`}
+    <div class="actions"><button type="button" class="btn big" id="go" data-act="generate" disabled>${icon('sparkle')}問題を作る</button></div>`}
     <section class="lib-head row-between">
-      <h2>あなたの問題集</h2>
+      <h2 class="with-ic">${icon('layers')}<span>あなたの問題集</span></h2>
       <a class="btn ghost" href="#/import">ファイルから読み込む</a>
     </section>
     ${list.length ? `<ul class="deck-list">${list.map(deckCard).join('')}</ul>`
@@ -331,6 +338,8 @@ function deckCard(d) {
     <span class="deck-meta">${c.total}問${c.sa || c.tf ? `（${[['mcq', '選択式'], ['tf', '正誤'], ['sa', '記述']].filter(([k]) => c[k]).map(([k, l]) => `${l} ${c[k]}`).join('・')}）` : ''} · ${esc(d.sources.map(s => s.name).join('、'))}</span>
     <span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
     <span class="deck-chips">
+      ${examChip(d)}
+      ${d.exam ? `<span class="pill">仕上がり ${deckProgress(d).pct}%</span>` : ''}
       <span class="pill">解いた ${c.answered} / ${c.total}</span>
       ${c.weak ? `<span class="pill warn">苦手 ${c.weak}</span>` : ''}
       ${c.due ? `<span class="pill due">今日の復習 ${c.due}</span>` : ''}
@@ -450,7 +459,7 @@ function renderFileList() {
   }
   const go = $('#go');
   if (go) {
-    go.textContent = isPro() ? '問題を作る' : `無料で ${FREE_LIMITS.questions} 問つくる`;
+    go.innerHTML = `${icon('sparkle')}${isPro() ? '問題を作る' : `無料で ${FREE_LIMITS.questions} 問つくる`}`;
     go.disabled = !pendingFiles.length || !canGenerate();
   }
 }
@@ -599,7 +608,7 @@ function updateGen() {
       <div class="gen-bar-row"><div class="bar"><i id="gen-bar"></i></div><b class="gen-pct" id="gen-pct" data-noi18n>0%</b></div>
       <p class="gen-live"><span class="gen-dot" aria-hidden="true"></span><span id="gen-step"></span><span class="gen-left" id="gen-left"></span></p>
       <p class="gen-stats" id="gen-stats"></p>
-      <p class="gen-away">☕ 待っていなくて大丈夫です。ほかのタブやアプリを使っていても作成は進みます。このページを閉じず、ネットにつないだままにして、あとで戻ってきてください。</p>
+      <p class="gen-away">${icon('coffee')}<span>待っていなくて大丈夫です。ほかのタブやアプリを使っていても作成は進みます。このページを閉じず、ネットにつないだままにして、あとで戻ってきてください。</span></p>
       <p class="hint">資料が多いと数分かかります。中止しても、それまでにできた問題は保存されます。</p>`;
     startGenTicker();
   }
@@ -721,7 +730,7 @@ function setAccountNav() {
   const a = $('#nav-account');
   if (!a) return;
   a.hidden = usesOwnKey();
-  a.textContent = account.user ? 'アカウント' : 'ログイン';
+  a.innerHTML = `${icon('user')}<span>${account.user ? 'アカウント' : 'ログイン'}</span>`;
 }
 
 async function renderAccount() {
@@ -730,7 +739,7 @@ async function renderAccount() {
   if (!account.user) {
     view.innerHTML = `
       <section class="page-head"><h1>ログイン</h1><p class="lede">メールアドレスを入れると、ログイン用のリンクが届きます。パスワードは要りません。</p></section>
-      ${pendingInvite() ? '<section class="panel"><p>🎟️ 招待コードを受け取りました。ログインすると Pro を無料で使えます。</p></section>' : ''}
+      ${pendingInvite() ? `<section class="panel"><p class="with-ic">${icon('ticket')}<span>招待コードを受け取りました。ログインすると Pro を無料で使えます。</span></p></section>` : ''}
       <section class="panel form">
         <label class="field"><span>メールアドレス</span><input id="login-email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com"></label>
         <div class="row-btns"><button type="button" class="btn" data-act="send-link">ログイン用のリンクを送る</button></div>
@@ -746,7 +755,7 @@ async function renderAccount() {
       <h2>ログイン中のアカウント</h2>
       <p data-noi18n>${esc(account.user.email || '')}</p>
       <p>いまのプラン：<b data-noi18n>${pro ? 'Pro' : 'Free'}</b></p>
-      ${account.inviteResult === 'ok' ? '<p>🎟️ 招待コードで Pro になりました。</p>' : account.inviteResult === 'bad' ? '<p class="hint">招待コードが正しくありませんでした。</p>' : ''}
+      ${account.inviteResult === 'ok' ? `<p class="with-ic">${icon('ticket')}<span>招待コードで Pro になりました。</span></p>` : account.inviteResult === 'bad' ? '<p class="hint">招待コードが正しくありませんでした。</p>' : ''}
       ${pro && account.invited ? `<p class="hint">招待による Pro です（${esc(new Date(account.proUntil).toLocaleDateString('ja-JP'))} まで）。使ってみた感想をぜひ教えてください。</p>`
         : pro ? `<p class="hint">カードの変更や解約は、下のボタンから Stripe の画面で行えます。解約しても、支払い済みの期間が終わるまで Pro を使えます。</p><div class="row-btns"><button type="button" class="btn ghost" data-act="billing" data-route="portal">支払いと解約の管理</button></div>`
         : `<p class="hint" id="used-today"></p><div class="row-btns"><a class="btn" href="#/plan">プランを見る</a></div>
@@ -810,6 +819,98 @@ function renderSettings() {
 
 /* ---------- deck overview ---------- */
 
+/* ---------- exam date, countdown and study plan ---------- */
+
+const localeOf = () => ({ ja: 'ja-JP', en: 'en-GB', ms: 'ms-MY', zh: 'zh-CN' })[currentLang()] || 'ja-JP';
+const fmtDay = (key, o = { month: 'numeric', day: 'numeric', weekday: 'short' }) => new Intl.DateTimeFormat(localeOf(), o).format(fromKey(key));
+const deckProgress = d => progressOf(d.questions, d.stats, isWeak);
+
+function examChip(d) {
+  const n = daysUntil(d.exam);
+  if (n == null) return '';
+  return `<span class="pill count${n >= 0 && n <= 3 ? ' soon' : ''}${n < 0 ? ' muted' : ''}">${icon('flag')}<span>${n < 0 ? '試験終了' : countdownLabel(n)}</span></span>`;
+}
+
+const TASK_ICON = { new: 'sparkle', review: 'retry', mock: 'exam', tf: 'check', core: 'target', morning: 'sun' };
+function taskLabel(t, d) {
+  const tf = d.questions.some(q => q.k === 'tf' && !q.hidden);
+  switch (t.kind) {
+    case 'new': return `新しい問題 ${t.n}問（重要なものから）`;
+    case 'review': return t.n != null ? `復習 ${t.n}問（苦手・復習日が来た問題）` : '復習（前の日までにまちがえた問題）';
+    case 'mock': return `確認テスト ${t.n}問（全範囲からランダム）`;
+    case 'tf': return tf ? `正誤クイズ ${t.n}問（スピード確認）` : `スピード確認 ${t.n}問（★★ 以上）`;
+    case 'core': return t.n ? `★★★ の総ざらい ${t.n}問` : '★★★ の総ざらい';
+    case 'morning': return tf ? '軽めの仕上げ：苦手の重要問題と正誤クイズ（15問ほど）' : '軽めの仕上げ：苦手の重要問題とスピード確認（15問ほど）';
+  }
+  return '';
+}
+const TASK_SESSION = { new: '新しい問題', review: '復習', mock: '確認テスト', tf: '正誤クイズ', core: '★★★ の総ざらい', morning: '当日の朝の仕上げ' };
+
+function planOfDeck(d) {
+  const left = daysUntil(d.exam);
+  const p = deckProgress(d);
+  const qs = d.questions.filter(q => !q.hidden);
+  // The plan is fixed for the day (so today's share does not shrink as it gets done), and worked out
+  // again from the current state on the next day or when the exam date changes.
+  const key = `${dayKey()}|${d.exam}`;
+  if (!d.planSnap || d.planSnap.key !== key) {
+    d.planSnap = { key, days: buildPlan(p, left, { tfCount: qs.filter(q => q.k === 'tf').length, coreCount: qs.filter(q => q.p === 3).length }) };
+    save(d);
+  }
+  return { left, p, days: d.planSnap.days };
+}
+
+function examPanel(d) {
+  if (!d.exam) {
+    return `<section class="panel exam">
+      <div class="exam-top">
+        <div><h2 class="with-ic">${icon('flag')}<span>試験日と学習プラン</span></h2>
+        <p class="hint">試験日を決めると、残りの日数と、毎日やる問題を割り振った学習プランが出ます。</p></div>
+        <button type="button" class="btn" data-act="exam-date" aria-haspopup="dialog" aria-expanded="false">${icon('calendar')}試験日を決める</button>
+      </div>
+    </section>`;
+  }
+  const { left, p, days } = planOfDeck(d);
+  const today = dayKey();
+  const done = (d.planDone && d.planDone[today]) || [];
+  const head = `<div class="exam-top">
+      <div class="exam-when">
+        <span class="exam-count${left >= 0 && left <= 3 ? ' soon' : ''}">${left < 0 ? '試験終了' : countdownLabel(left)}</span>
+        <span class="exam-date"><span>試験日</span> <b data-noi18n>${esc(fmtDay(d.exam, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }))}</b></span>
+      </div>
+      <button type="button" class="btn ghost" data-act="exam-date" aria-haspopup="dialog" aria-expanded="false">${icon('calendar')}変更</button>
+    </div>
+    <div class="exam-prog">
+      <div class="exam-prog-top"><span>仕上がり</span><b>${p.pct}%</b></div>
+      <div class="bar"><i style="width:${p.pct}%"></i></div>
+      <p class="hint">覚えた ${p.mastered} · 苦手 ${p.weak} · まだ解いていない ${p.fresh}（全 ${p.total} 問）</p>
+    </div>`;
+  if (left < 0) return `<section class="panel exam">${head}<p class="hint">試験日を過ぎました。次の試験があれば、試験日を変えてください。</p></section>`;
+  const learnDays = days.filter(x => x.tasks.some(t => t.kind === 'new')).length;
+  const lede = p.fresh
+    ? `今日から ${learnDays} 日で、まだ解いていない ${p.fresh} 問を一通り解きます。そのあとは復習と確認テストで仕上げます。`
+    : '全問を一通り解きました。あとは復習と確認テストで仕上げます。';
+  const rows = days.map((day, i) => {
+    const isToday = day.key === today;
+    const name = day.when === 'morning' ? '試験当日の朝' : i === 0 ? '今日' : i === 1 ? '明日' : day.key === addDays(d.exam, -1) ? '前日' : `${i + 1}日目`;
+    const tasks = day.tasks.map(t => {
+      if (!isToday) return `<li>${icon(TASK_ICON[t.kind])}<span>${taskLabel(t, d)}</span></li>`;
+      const n = idsForTask(t.kind, t.n, d.questions, d.stats, isWeak, shuffle).length;
+      const finished = done.includes(t.kind) || (t.kind === 'new' && !n);
+      return `<li><button type="button" class="task${finished ? ' is-done' : ''}" data-act="plan-task" data-kind="${t.kind}" data-n="${t.n ?? ''}" ${n ? '' : 'disabled'}>${icon(finished ? 'check' : TASK_ICON[t.kind])}<span>${taskLabel(t.kind === 'review' ? { ...t, n } : t, d)}</span>${finished ? '<em>済み</em>' : n ? `<em>${icon('play')}</em>` : '<em>なし</em>'}</button></li>`;
+    }).join('');
+    return `<li class="plan-day${isToday ? ' is-today' : ''}${day.when === 'morning' ? ' is-morning' : ''}">
+      <div class="plan-when"><b>${name}</b><span data-noi18n>${esc(fmtDay(day.key))}</span></div>
+      <ul class="plan-tasks">${tasks}</ul>
+    </li>`;
+  }).join('');
+  return `<section class="panel exam">${head}
+    <h3 class="plan-h">学習プラン</h3>
+    <p class="hint">${lede}</p>
+    <ol class="plan">${rows}</ol>
+  </section>`;
+}
+
 function renderDeck() {
   const d = current;
   const c = counts(d);
@@ -832,10 +933,11 @@ function renderDeck() {
       <div class="tile warn"><span class="tile-n">${c.weak}</span><span class="tile-l">苦手</span></div>
       <div class="tile due"><span class="tile-n">${c.due}</span><span class="tile-l">今日の復習</span></div>
     </section>
+    ${examPanel(d)}
     <section class="quick row-btns">
-      ${resumable ? `<button type="button" class="btn big" data-act="resume">続きから（${Math.min(S.idx + 1, S.queue.length)} / ${S.queue.length}）</button>` : ''}
-      <button type="button" class="btn${resumable ? ' ghost' : ' big'}" data-act="quick" data-pool="due" ${c.due ? '' : 'disabled'}>今日の復習 ${c.due}問</button>
-      <button type="button" class="btn ghost" data-act="quick" data-pool="weak" ${c.weak ? '' : 'disabled'}>苦手をまとめて ${c.weak}問</button>
+      ${resumable ? `<button type="button" class="btn big" data-act="resume">${icon('play')}続きから（${Math.min(S.idx + 1, S.queue.length)} / ${S.queue.length}）</button>` : ''}
+      <button type="button" class="btn${resumable ? ' ghost' : ' big'}" data-act="quick" data-pool="due" ${c.due ? '' : 'disabled'}>${icon('calendar')}今日の復習 ${c.due}問</button>
+      <button type="button" class="btn ghost" data-act="quick" data-pool="weak" ${c.weak ? '' : 'disabled'}>${icon('target')}苦手をまとめて ${c.weak}問</button>
     </section>
     <section class="panel" aria-label="出題の条件">
       <h2>出題を選ぶ</h2>
@@ -846,7 +948,7 @@ function renderDeck() {
       <div class="row"><span class="row-label">出題</span><div class="chips">${POOLS.map(([k, l]) => chip('pool', k, l, prefs.pool === k, c[k], !c[k] && prefs.pool !== k)).join('')}</div></div>
       <div class="row"><span class="row-label">復習</span><div class="chips">${chip('requeue', 'toggle', `まちがえた問題を${REQUEUE_GAP}問後にもう一度出す`, prefs.requeue)}</div></div>
       ${langs.length ? `<div class="row"><span class="row-label">訳</span><div class="chips">${chip('showTr', 'off', '表示しない', tr === 'off')}${langs.map(l => chip('showTr', l, TR_LABEL[l], tr === l)).join('')}</div></div>` : ''}
-      <div class="actions"><button type="button" class="btn big" data-act="start" ${n ? '' : 'disabled'}>この条件で始める（${n}問）</button></div>
+      <div class="actions"><button type="button" class="btn big" data-act="start" ${n ? '' : 'disabled'}>${icon('play')}この条件で始める（${n}問）</button></div>
     </section>
     <details class="panel qlist">
       <summary><h2>問題の一覧</h2><span class="hint">正解・まちがいの回数つき${c.hidden ? `・除外 ${c.hidden}問` : ''}</span></summary>
@@ -867,11 +969,11 @@ function renderDeck() {
     <section class="panel">
       <h2>この問題集</h2>
       <div class="row-btns">
-        <button type="button" class="btn ghost" data-act="rename">名前を変える</button>
-        <button type="button" class="btn ghost" data-act="export" data-stats="1">書き出す（学習記録つき）</button>
-        <button type="button" class="btn ghost" data-act="export" data-stats="0">問題だけ書き出す（友だちに渡す用）</button>
-        <button type="button" class="btn ghost" data-act="reset-stats">学習記録をリセット</button>
-        <button type="button" class="btn ghost danger" data-act="delete-deck">問題集を削除</button>
+        <button type="button" class="btn ghost" data-act="rename">${icon('pencil')}名前を変える</button>
+        <button type="button" class="btn ghost" data-act="export" data-stats="1">${icon('download')}書き出す（学習記録つき）</button>
+        <button type="button" class="btn ghost" data-act="export" data-stats="0">${icon('download')}問題だけ書き出す（友だちに渡す用）</button>
+        <button type="button" class="btn ghost" data-act="reset-stats">${icon('retry')}学習記録をリセット</button>
+        <button type="button" class="btn ghost danger" data-act="delete-deck">${icon('trash')}問題集を削除</button>
       </div>
     </section>`;
 }
@@ -884,19 +986,21 @@ function sessionSummary(S) {
   const ids = Object.keys(first);
   const ok = ids.filter(id => first[id].ok).length;
   const wrong = ids.filter(id => !first[id].ok);
+  const unsure = ids.filter(id => first[id].ok && first[id].unsure);
   const recovered = wrong.filter(id => last[id].ok);
   const unique = new Set(S.queue).size;
-  return { first, answered: ids.length, ok, ng: wrong.length, wrong, recovered, unique, skipped: unique - ids.length };
+  // review: what to study again — the misses, and the right answers marked "not sure".
+  return { first, answered: ids.length, ok, ng: wrong.length, wrong, unsure, review: [...wrong, ...unsure], recovered, unique, skipped: unique - ids.length };
 }
 
 function srcBox(d, q) {
   const src = sourceLine(d, q);
   return `<div class="src">
-      <span class="src-head">出典</span>
+      <span class="src-head with-ic">${icon('book')}<span>出典</span></span>
       <span class="src-loc">${esc(src.file)}${src.where ? ' ／ ' + esc(src.where) : ''}${src.title ? `「${esc(src.title)}」` : ''}</span>
       ${q.quote ? `<p class="src-quote">${esc(q.quote)}</p>` : ''}
     </div>
-    <button type="button" class="link" data-act="hide-q">この問題を今後出さない（内容がおかしいとき）</button>`;
+    <button type="button" class="link with-ic" data-act="hide-q">${icon('hide')}<span>この問題を今後出さない（内容がおかしいとき）</span></button>`;
 }
 
 function renderPlay() {
@@ -913,8 +1017,14 @@ function renderPlay() {
   const pct = sum.answered / sum.unique * 100;
   const src = sourceLine(d, q);
   const last = S.idx === S.queue.length - 1;
-  const comesBack = res && !res.ok && S.queue.indexOf(id, S.idx + 1) > -1;
+  const comesBack = res && (!res.ok || res.unsure) && S.queue.indexOf(id, S.idx + 1) > -1;
   const again = comesBack ? '<span class="verdict-sub">少し後にもう一度出ます</span>' : '';
+  // A right answer can be a lucky guess: "not sure" sends it to review like a miss.
+  const unsureBtn = res && res.ok
+    ? (res.unsure
+      ? `<p class="unsure-on">${icon('unsure')}<span>自信なしとして復習に入れました</span><button type="button" class="link" data-act="unsure">取り消す</button></p>`
+      : `<button type="button" class="btn ghost unsure-btn" data-act="unsure">${icon('unsure')}自信がない（復習に入れる）<kbd>U</kbd></button>`)
+    : '';
   let body;
   if (hasOpts(q)) {
     const perm = S.perms[S.idx];
@@ -931,6 +1041,7 @@ function renderPlay() {
     body = `<ol class="opts">${opts}</ol>
       ${res ? `<div class="fb">
         <p class="verdict ${res.ok ? 'ok' : 'ng'}">${res.ok ? '正解' : `不正解　正解は ${LETTERS[correctPos]}`}${again}</p>
+        ${unsureBtn}
         ${q.e ? `<p class="exp">${esc(q.e)}</p>` : ''}
         ${srcBox(d, q)}
       </div>` : ''}`;
@@ -945,7 +1056,7 @@ function renderPlay() {
         <div class="model"><span class="model-head">模範解答</span><p>${esc(q.m)}</p></div>
         ${q.pts && q.pts.length ? `<div><p class="hint">採点のポイント（これが入っていれば ◎）</p><ul class="pts">${q.pts.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
         ${q.e ? `<p class="exp">${esc(q.e)}</p>` : ''}
-        ${res ? `<p class="verdict ${GRADE[res.grade].cls}">${GRADE[res.grade].mark} ${GRADE[res.grade].label}${again}</p>`
+        ${res ? `<p class="verdict ${GRADE[res.grade].cls}">${GRADE[res.grade].mark} ${GRADE[res.grade].label}${again}</p>${unsureBtn}`
           : `<div class="grades" role="group" aria-label="自己採点">
               <button type="button" class="grade g-ok" data-act="grade" data-grade="ok">◎ 書けた <kbd>1</kbd></button>
               <button type="button" class="grade g-part" data-act="grade" data-grade="part">△ 一部だけ <kbd>2</kbd></button>
@@ -980,7 +1091,7 @@ function renderPlay() {
         <button type="button" class="btn" data-act="next" ${res ? '' : 'disabled'}>${last ? '結果を見る' : '次の問題 →'}</button>
       </div>
     </article>
-    <p class="hint keys">選択式：<kbd>1</kbd>〜<kbd>5</kbd> / <kbd>A</kbd>〜<kbd>E</kbd> · 記述：<kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> で模範解答、<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> で採点 · <kbd>Enter</kbd> 次へ · <kbd>←</kbd> 前へ · <kbd>T</kbd> 訳の切り替え</p>`;
+    <p class="hint keys">選択式：<kbd>1</kbd>〜<kbd>5</kbd> / <kbd>A</kbd>〜<kbd>E</kbd> · 記述：<kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> で模範解答、<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> で採点 · <kbd>Enter</kbd> 次へ · <kbd>←</kbd> 前へ · <kbd>U</kbd> 自信がない（正解したとき） · <kbd>T</kbd> 訳の切り替え</p>`;
   if (res || S.shown[S.idx]) {
     const fb = $('.fb');
     if (fb && fb.getBoundingClientRect().bottom > window.innerHeight) fb.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -991,19 +1102,47 @@ function renderPlay() {
 function finish(ok, result) {
   const d = current, S = d.session;
   const id = S.queue[S.idx];
+  result.prev = d.stats[id] ? { ...d.stats[id] } : null;
   S.results[S.idx] = result;
   record(d, id, ok);
-  if (!ok && S.requeue && (S.extra[id] || 0) < REQUEUE_MAX) {
-    const at = Math.min(S.idx + 1 + REQUEUE_GAP, S.queue.length);
-    S.queue.splice(at, 0, id);
-    S.perms.splice(at, 0, permFor(qmap(d)[id]));
-    S.results.splice(at, 0, null);
-    S.repeat.splice(at, 0, true);
-    S.shown.splice(at, 0, false);
-    S.drafts.splice(at, 0, '');
-    S.extra[id] = (S.extra[id] || 0) + 1;
-  }
+  if (!ok) queueAgain(d, S, id);
   d.lastStudied = Date.now();
+  save(d);
+  renderPlay();
+}
+
+// Puts a missed question back in the session a few questions later (up to REQUEUE_MAX times).
+function queueAgain(d, S, id) {
+  if (!S.requeue || (S.extra[id] || 0) >= REQUEUE_MAX) return;
+  const at = Math.min(S.idx + 1 + REQUEUE_GAP, S.queue.length);
+  S.queue.splice(at, 0, id);
+  S.perms.splice(at, 0, permFor(qmap(d)[id]));
+  S.results.splice(at, 0, null);
+  S.repeat.splice(at, 0, true);
+  S.shown.splice(at, 0, false);
+  S.drafts.splice(at, 0, '');
+  S.extra[id] = (S.extra[id] || 0) + 1;
+}
+
+// "Not sure" on a right answer: counted for review as a miss (it goes to 苦手 and 今日の復習 and comes back
+// later in this session). Pressing it again takes it back.
+function unsure() {
+  const d = current, S = d.session;
+  const r = S && !S.done && S.results[S.idx];
+  if (!r || !r.ok) return;
+  const id = S.queue[S.idx];
+  if (r.prev) d.stats[id] = { ...r.prev }; else delete d.stats[id];
+  r.unsure = !r.unsure;
+  record(d, id, !r.unsure);
+  if (r.unsure) queueAgain(d, S, id);
+  else {
+    // Take back the copy queued for later, if it has not been answered yet.
+    const k = S.queue.indexOf(id, S.idx + 1);
+    if (k > -1 && S.repeat[k] && !S.results[k]) {
+      for (const list of [S.queue, S.perms, S.results, S.repeat, S.shown, S.drafts]) list.splice(k, 1);
+      S.extra[id] = Math.max(0, (S.extra[id] || 1) - 1);
+    }
+  }
   save(d);
   renderPlay();
 }
@@ -1049,6 +1188,10 @@ function move(delta) {
 
 function renderResults() {
   const d = current, S = d.session, byId = qmap(d);
+  if (S.planTask && S.planTask.day === dayKey()) {
+    const done = (d.planDone = d.planDone || {})[S.planTask.day] = (d.planDone[S.planTask.day] || []);
+    if (!done.includes(S.planTask.kind)) { done.push(S.planTask.kind); save(d); }
+  }
   const sum = sessionSummary(S);
   const pct = sum.answered ? Math.round(sum.ok / sum.answered * 100) : 0;
   const rows = d.sources.map((s, i) => {
@@ -1065,18 +1208,18 @@ function renderResults() {
       <p class="eyebrow">結果 · ${esc(S.label)}</p>
       <div class="score"><span class="score-big">${pct}%</span><span class="score-sub"><span>最初の回答で ${sum.ok} / ${sum.answered} 問正解</span>${hasSa ? '<span>（記述は ◎ だけを正解に数えます）</span>' : ''}${sum.skipped ? ` · <span>スキップ ${sum.skipped}</span>` : ''}${sum.recovered.length ? ` · <span>復習で ${sum.recovered.length} 問を取り返しました</span>` : ''}</span></div>
       <div class="tbl-wrap"><table><thead><tr><th>ファイル</th><th class="num">正解</th><th class="num">正答率</th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${sum.wrong.length ? `<h2>まちがえた問題（${sum.wrong.length}）</h2><ul class="wl">${sum.wrong.map(id => {
+      ${sum.review.length ? `<h2>${sum.unsure.length ? `復習する問題（まちがい ${sum.wrong.length}・自信なし ${sum.unsure.length}）` : `まちがえた問題（${sum.wrong.length}）`}</h2><ul class="wl">${sum.review.map(id => {
         const q = byId[id]; const src = sourceLine(d, q);
         const a = kindOf(q) === 'sa' ? `模範解答：${esc(q.m)}` : `正解：${esc(q.o[q.a])}`;
-        const mark = kindOf(q) === 'sa' ? `${GRADE[sum.first[id].grade].mark} ` : '';
+        const mark = sum.first[id].unsure ? icon('unsure', 'ic-inline') : kindOf(q) === 'sa' ? `${GRADE[sum.first[id].grade].mark} ` : '';
         return `<li><span class="wl-q">${mark}${esc(q.q)}</span><span class="wl-a">${a}</span><span class="wl-s">${esc(src.file)} ${esc(src.where)}${sum.recovered.includes(id) ? ' · 復習で正解' : ''}</span></li>`;
       }).join('')}</ul>` : '<p>まちがえた問題はありません。</p>'}
       <div class="nav">
         <div class="row-btns">
-          <button type="button" class="btn ghost" data-act="again">同じ問題をもう一度</button>
-          ${weakNow ? `<button type="button" class="btn ghost" data-act="quick" data-pool="weak">苦手をまとめて（${weakNow}問）</button>` : ''}
+          <button type="button" class="btn ghost" data-act="again">${icon('retry')}同じ問題をもう一度</button>
+          ${weakNow ? `<button type="button" class="btn ghost" data-act="quick" data-pool="weak">${icon('target')}苦手をまとめて（${weakNow}問）</button>` : ''}
         </div>
-        ${sum.wrong.length ? `<button type="button" class="btn" data-act="retry-wrong">まちがえた ${sum.wrong.length} 問を解き直す</button>` : `<a class="btn" href="#/deck/${esc(d.id)}">問題集に戻る</a>`}
+        ${sum.review.length ? `<button type="button" class="btn" data-act="retry-wrong">${icon('retry')}${sum.unsure.length ? `復習する ${sum.review.length} 問を解き直す` : `まちがえた ${sum.wrong.length} 問を解き直す`}</button>` : `<a class="btn" href="#/deck/${esc(d.id)}">問題集に戻る</a>`}
       </div>
     </article>`;
 }
@@ -1175,6 +1318,22 @@ document.addEventListener('click', async e => {
       toast('すべてのデータを消しました'); location.hash = '#/';
       break;
     case 'resume': location.hash = `#/play/${d.id}`; break;
+    case 'exam-date':
+      openCalendar(el, { value: d.exam, lang: currentLang(), onPick: key => {
+        if (key) d.exam = key; else delete d.exam;
+        save(d); renderDeck();
+        toast(key ? `試験日を ${fmtDay(key)} にしました` : '試験日を外しました');
+      } });
+      break;
+    case 'plan-task': {
+      const kind = el.dataset.kind, n = el.dataset.n ? Number(el.dataset.n) : null;
+      const ids = idsForTask(kind, n, d.questions, d.stats, isWeak, shuffle);
+      if (!ids.length) break;
+      startSession(d, ids, `学習プラン：${TASK_SESSION[kind]}`, true);
+      d.session.planTask = { day: dayKey(), kind };
+      save(d);
+      break;
+    }
     case 'quick': {
       const pool = el.dataset.pool;
       const prefs = Object.assign(prefsOf(d), { src: 'all', kind: 'all', minP: 1, pool, order: 'priority' });
@@ -1190,10 +1349,11 @@ document.addEventListener('click', async e => {
     case 'answer': answer(Number(el.dataset.pos)); break;
     case 'reveal': reveal(); break;
     case 'grade': grade(el.dataset.grade); break;
+    case 'unsure': unsure(); break;
     case 'next': case 'skip': move(1); break;
     case 'prev': move(-1); break;
     case 'again': { const ids = [...new Set(d.session.queue)]; startSession(d, ids, d.session.label, d.session.requeue); break; }
-    case 'retry-wrong': startSession(d, sessionSummary(d.session).wrong, 'まちがえた問題の解き直し', true); break;
+    case 'retry-wrong': startSession(d, sessionSummary(d.session).review, 'まちがえた問題の解き直し', true); break;
     case 'hide-q': {
       const q = qmap(d)[d.session.queue[d.session.idx]];
       q.hidden = true; save(d);
@@ -1285,6 +1445,7 @@ document.addEventListener('keydown', e => {
   }
   const q = qmap(current)[S.queue[S.idx]];
   const done = !!S.results[S.idx];
+  if (k === 'u' && done && S.results[S.idx].ok) { e.preventDefault(); unsure(); return; }
   if (hasOpts(q) && !done) {
     let pos = -1;
     if (/^[1-5]$/.test(k)) pos = Number(k) - 1;
@@ -1307,6 +1468,7 @@ window.addEventListener('langchange', e => {
   render();
 });
 window.addEventListener('hashchange', render);
+paintIcons();
 initHelpButton();
 setAccountNav();
 render();
