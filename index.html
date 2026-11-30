@@ -140,7 +140,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible{outline:2px so
 @keyframes gen-pulse{0%,100%{opacity:.25; transform:scale(.8)} 50%{opacity:1; transform:scale(1.15)}}
 @media (prefers-reduced-motion: reduce){ .gen-bar-row .bar > i::after, .gen-dot{animation:none} }
 .gen-pct{min-width:3.2em; text-align:right; font-variant-numeric:tabular-nums; font-weight:600}
-.gen-away{margin-top:14px;padding:10px 12px;border-radius:8px;background:var(--soft,rgba(127,127,127,.08));font-size:13px;line-height:1.6;color:var(--muted,inherit)}
+.gen-away{display:flex;gap:8px;align-items:flex-start;margin-top:14px;padding:10px 12px;border-radius:8px;background:var(--soft,rgba(127,127,127,.08));font-size:13px;line-height:1.6;color:var(--muted,inherit)}
 .gen-stats{font-size:.85rem; color:var(--muted); font-variant-numeric:tabular-nums}
 
 .deck-list{list-style:none; margin:0; padding:0; display:grid; gap:10px}
@@ -212,6 +212,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible{outline:2px so
 .verdict{font-family:var(--f-display); font-weight:800; font-size:1.08rem; display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline}
 .verdict.ok{color:var(--ok)}
 .verdict.ng{color:var(--bad)}
+.unsure-btn{justify-self:start; font-size:.9rem}
+.unsure-btn kbd{margin-left:4px}
+.unsure-on{display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:0; padding:8px 12px; border-radius:10px; background:var(--sunk); border:1px solid var(--line); color:var(--ink); font-weight:600; font-size:.92rem}
 .verdict-sub{font-family:var(--f-body); font-weight:500; font-size:.8rem; color:var(--warn)}
 .src{background:var(--sunk); border:1px solid var(--line); border-radius:8px; padding:10px 12px; display:grid; gap:5px; font-size:.86rem; min-width:0}
 .src-head{font-family:var(--f-mono); font-size:.7rem; letter-spacing:.1em; text-transform:uppercase; color:var(--brass)}
@@ -325,6 +328,71 @@ body.tour-at-help .help-fab{z-index:61}
   .tour, .tour-card, .tour.moving .tour-spot{transition:none}
   .tour-card.enter, .tour.centered .tour-card.enter, .tour-spot::after{animation:none}
 }
+
+/* Line icons: drawn in the text colour, never coloured themselves */
+.ic{width:1.15em; height:1.15em; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; vertical-align:-.2em}
+.ic-lg{width:28px; height:28px; color:var(--muted); margin-bottom:2px}
+.ic-inline{margin-right:4px; color:var(--ink)}
+.with-ic{display:flex; align-items:center; gap:8px}
+.topnav a{display:inline-flex; align-items:center; gap:5px}
+.topnav .ic{width:15px; height:15px}
+.help-fab .ic{width:24px; height:24px; stroke-width:1.75}
+.src-head .ic{color:var(--muted); width:14px; height:14px}
+.gen-away .ic, .tour-note .ic{margin-top:.2em}
+@media (max-width:520px){ .topnav .ic{display:none} }
+
+/* Exam date, countdown and study plan (monochrome) */
+.pill.count{display:inline-flex; align-items:center; gap:4px; font-weight:600}
+.pill.count .ic{width:12px; height:12px}
+.pill.count.soon{background:var(--ink); border-color:var(--ink); color:var(--surface)}
+.exam-top{display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between}
+.exam-top h2{margin:0}
+.exam-top .hint{margin:4px 0 0}
+.exam-when{display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px}
+.exam-count{font-family:var(--f-display); font-weight:800; font-size:1.6rem; line-height:1.1}
+.exam-count.soon{padding:2px 12px; border-radius:8px; background:var(--ink); color:var(--surface)}
+.exam-date{color:var(--muted); font-size:.9rem}
+.exam-date b{color:var(--ink); font-weight:600}
+.exam-prog{display:grid; gap:6px}
+.exam-prog-top{display:flex; justify-content:space-between; align-items:baseline; font-size:.9rem}
+.exam-prog-top b{font-family:var(--f-display); font-size:1.15rem}
+.exam-prog .bar{height:8px}
+.exam-prog .bar i{background:var(--ink)}
+.exam-prog .hint{margin:0}
+.plan-h{margin:6px 0 0; font-size:1rem}
+.plan{list-style:none; margin:0; padding:0; display:grid; gap:0; border-left:2px solid var(--line); margin-left:6px}
+.plan-day{position:relative; display:grid; grid-template-columns:7.5em 1fr; gap:4px 12px; padding:10px 0 10px 16px}
+.plan-day::before{content:""; position:absolute; left:-7px; top:15px; width:12px; height:12px; border-radius:50%; background:var(--surface); border:2px solid var(--line)}
+.plan-day.is-today::before{background:var(--ink); border-color:var(--ink)}
+.plan-day.is-morning::before{border-color:var(--ink)}
+.plan-when{display:grid; gap:1px; font-size:.88rem}
+.plan-when span{color:var(--muted); font-size:.8rem}
+.plan-tasks{list-style:none; margin:0; padding:0; display:grid; gap:4px; font-size:.9rem}
+.plan-tasks li{display:flex; gap:8px; align-items:flex-start; color:var(--muted)}
+.plan-tasks .ic{margin-top:.15em}
+.plan-day.is-today .plan-tasks li{color:var(--ink)}
+.task{display:flex; gap:8px; align-items:center; width:100%; text-align:left; font:inherit; color:var(--ink); background:var(--sunk); border:1px solid var(--line); border-radius:8px; padding:8px 10px; cursor:pointer}
+.task:hover:not([disabled]){border-color:var(--ink)}
+.task span{flex:1}
+.task em{font-style:normal; font-size:.78rem; color:var(--muted); display:inline-flex; align-items:center}
+.task.is-done{background:var(--surface); color:var(--muted)}
+.task.is-done span{text-decoration:line-through}
+.task[disabled]{opacity:.55; cursor:default}
+@media (max-width:520px){ .plan-day{grid-template-columns:1fr} }
+.cal{position:absolute; z-index:40; width:288px; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:12px; padding:12px; box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.cal-head{display:flex; align-items:center; justify-content:space-between; margin-bottom:8px}
+.cal-head b{font-size:.95rem}
+.cal-nav{display:grid; place-items:center; width:32px; height:32px; border-radius:8px; border:1px solid var(--line); background:var(--surface); color:var(--ink); cursor:pointer}
+.cal-nav[disabled]{opacity:.35; cursor:default}
+.cal-grid{display:grid; grid-template-columns:repeat(7, 1fr); gap:2px; text-align:center}
+.cal-wd{font-size:.72rem; color:var(--muted); padding:4px 0}
+.cal-d{height:36px; border-radius:8px; border:1px solid transparent; background:none; color:var(--ink); font:inherit; font-size:.88rem; cursor:pointer}
+.cal-d:hover:not([disabled]){border-color:var(--line); background:var(--sunk)}
+.cal-d.is-today{border-color:var(--ink)}
+.cal-d.is-sel{background:var(--ink); color:var(--surface); font-weight:700}
+.cal-d[disabled]{color:var(--line); cursor:default}
+.cal-d:focus-visible, .cal-nav:focus-visible{outline:2px solid var(--ink); outline-offset:1px}
+.cal-foot{display:flex; justify-content:space-between; margin-top:8px; font-size:.85rem}
 </style>
 </head>
 <body>
@@ -332,10 +400,10 @@ body.tour-at-help .help-fab{z-index:61}
   <div class="topbar-in">
     <a class="brand" href="#/"><i aria-hidden="true"></i>Mr.MCQuuu</a>
     <nav class="topnav" aria-label="メニュー">
-      <a href="#/" data-route="home">ホーム</a>
-      <a href="#/import" data-route="import">読み込む</a>
-      <a href="#/plan" data-route="plan">プラン</a>
-      <a href="#/settings" data-route="settings">設定</a>
+      <a href="#/" data-route="home" data-icon="home">ホーム</a>
+      <a href="#/import" data-route="import" data-icon="import">読み込む</a>
+      <a href="#/plan" data-route="plan" data-icon="card">プラン</a>
+      <a href="#/settings" data-route="settings" data-icon="sliders">設定</a>
       <a href="#/account" data-route="account" id="nav-account" hidden>ログイン</a>
     </nav>
     <div class="langs" role="group" aria-label="Language" data-noi18n>
@@ -349,7 +417,7 @@ body.tour-at-help .help-fab{z-index:61}
 <main id="view"><p class="hint">読み込み中…</p></main>
 <footer>問題集と学習記録は、このブラウザの中にだけ保存されます。 <a href="./legal/terms.html">利用規約</a> · <a href="./legal/privacy.html">プライバシーポリシー</a> · <a href="./legal/refund.html">解約・返金について</a> · <a href="./legal/tokushoho.html">特定商取引法に基づく表記</a></footer>
 <div class="toast" id="toast" role="status" hidden></div>
-<button type="button" class="help-fab" id="tour-help" aria-label="使い方を見る" title="使い方を見る">?</button>
+<button type="button" class="help-fab" id="tour-help" aria-label="使い方を見る" title="使い方を見る" data-icon="help"></button>
 <noscript><p style="padding:16px">このアプリを使うには JavaScript を有効にしてください。</p></noscript>
 <script type="module" src="./i18n.js"></script>
 <script type="module" src="./app.js"></script>

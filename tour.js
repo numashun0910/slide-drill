@@ -1,3 +1,4 @@
+import { icon } from './icons.js';
 // First-visit tour: seven steps that light up the parts of the home screen a new visitor needs.
 // It starts once on the first visit to the home screen, and again from the "?" button at any time.
 // The texts are Japanese; i18n.js translates them like the rest of the page.
@@ -35,7 +36,7 @@ const STEPS = [
   {
     target: '.lib-head',
     title: '解いて、まちがえた所を復習',
-    body: 'できた問題集はここに並びます。答えるとすぐに正誤と解説、スライドの該当箇所が出て、まちがえた問題は自動で復習に回ります。',
+    body: 'できた問題集はここに並びます。答えるとすぐに正誤と解説、スライドの該当箇所が出て、まちがえた問題は自動で復習に回ります。正解でもまぐれだと思ったら「自信がない」を押すと、復習に入ります。',
     note: '問題集はこのブラウザの中にだけ保存されます。別のスマホや PC には移りません。',
   },
   {
@@ -122,7 +123,7 @@ function show(k) {
     <p class="tour-step" data-noi18n>STEP ${idx + 1} / ${n}</p>
     <h2 id="tour-h">${esc(step.title)}</h2>
     <p class="tour-body">${esc(step.body)}</p>
-    ${step.note ? `<p class="tour-note"><b>注意</b><span>${esc(step.note)}</span></p>` : ''}
+    ${step.note ? `<p class="tour-note">${icon('alert')}<span>${esc(step.note)}</span></p>` : ''}
     <div class="tour-btns">
       ${step.last ? '' : '<button type="button" class="link tour-skip" data-tour="skip">スキップ</button>'}
       <span class="tour-gap"></span>
