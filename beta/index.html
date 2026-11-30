@@ -393,6 +393,18 @@ body.tour-at-help .help-fab{z-index:61}
 .cal-d[disabled]{color:var(--line); cursor:default}
 .cal-d:focus-visible, .cal-nav:focus-visible{outline:2px solid var(--ink); outline-offset:1px}
 .cal-foot{display:flex; justify-content:space-between; margin-top:8px; font-size:.85rem}
+
+/* First visit: choose the language */
+.lang-pick h2{line-height:1.45}
+.lang-sub{color:var(--muted); margin-top:-4px}
+.lang-list{display:grid; gap:8px; margin:4px 0 12px}
+.lang-opt{display:flex; align-items:center; gap:10px; width:100%; text-align:left; font:inherit; color:var(--ink); background:var(--sunk); border:1px solid var(--line); border-radius:10px; padding:12px 14px; cursor:pointer}
+.lang-opt b{font-size:1.02rem}
+.lang-opt span{color:var(--muted); font-size:.82rem; flex:1}
+.lang-opt .ic{margin-left:auto; color:var(--muted)}
+.lang-opt:hover, .lang-opt:focus-visible{border-color:var(--ink); outline:none; background:var(--surface)}
+.lang-opt.is-guess{border-color:var(--ink)}
+.lang-later{display:flex; gap:6px; align-items:flex-start; margin:0; font-size:.8rem}
 </style>
 </head>
 <body>

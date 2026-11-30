@@ -83,6 +83,8 @@ async function toJpegBase64(blob) {
 
 /* ---------- file parsing ---------- */
 
+import { pptSlides, docParagraphs } from './legacy.js';
+
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -112,12 +114,109 @@ export async function parseFile(file) {
   if (ext === 'pdf') return parsePdf(file);
   if (ext === 'pptx') return parsePptx(file);
   if (ext === 'docx') return parseDocx(file);
+  if (ext === 'ppt' || ext === 'pps') return parsePpt(file);
+  if (ext === 'doc') return parseDoc(file);
+  if (ext === 'odp' || ext === 'odt') return parseOdf(file, ext);
   if (['txt', 'md', 'markdown', 'csv'].includes(ext)) return parseText(file, await file.text());
   if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return parseImage(file);
-  if (['ppt', 'key', 'doc', 'pages'].includes(ext)) {
-    throw new GenError('format', `${file.name}：この形式は直接読めません。PowerPoint・Keynote・Word で PDF（または .pptx / .docx）に書き出してから入れてください。`);
+  if (['key', 'pages', 'numbers'].includes(ext)) {
+    throw new GenError('format', `${file.name}：Keynote・Pages のファイルは直接読めません。「ファイル」→「書き出す」で PDF にしてから入れてください。`);
   }
-  throw new GenError('format', `${file.name}：対応していない形式です（PDF / PPTX / DOCX / TXT / MD / 画像に対応）。`);
+  throw new GenError('format', `${file.name}：対応していない形式です（PDF / PowerPoint / Word / テキスト / 画像に対応）。`);
+}
+
+// Old PowerPoint (.ppt) and Word (.doc): text only, read straight from the file (see legacy.js).
+const legacyFail = (file, e) => {
+  if (e && e.code === 'locked') return new GenError('format', `${file.name}：パスワード付きのファイルは読めません。パスワードを外すか、PDF に書き出してから入れてください。`);
+  if (e && e.code === 'empty') return new GenError('empty', `${file.name}：文字が見つかりませんでした。画像だけのスライドは PDF に書き出すと読めます。`);
+  return new GenError('format', `${file.name}：このファイルを読めませんでした。PDF に書き出してから入れてください。`);
+};
+
+async function parsePpt(file) {
+  let slides;
+  try { slides = pptSlides(new Uint8Array(await file.arrayBuffer())); } catch (e) { throw legacyFail(file, e); }
+  return {
+    name: file.name, kind: 'pptx', unitLabel: 'スライド', unitCount: slides.length,
+    slides: slides.map(s => ({ n: s.n, title: s.title, lines: s.lines, extra: s.notes.length ? ['[発表者ノート] ' + s.notes.join(' / ')] : [], images: [] })),
+  };
+}
+
+async function parseDoc(file) {
+  let paras;
+  try { paras = docParagraphs(new Uint8Array(await file.arrayBuffer())); } catch (e) { throw legacyFail(file, e); }
+  return textSource(file.name, paras);
+}
+
+// OpenDocument (.odp from Impress / Google Slides, .odt from Writer / Google Docs).
+const NS_ODF = {
+  text: 'urn:oasis:names:tc:opendocument:xmlns:text:1.0',
+  draw: 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0',
+  pres: 'urn:oasis:names:tc:opendocument:xmlns:presentation:1.0',
+  xlink: 'http://www.w3.org/1999/xlink',
+};
+function odfText(node) {
+  let s = '';
+  for (const c of node.childNodes) {
+    if (c.nodeType === 3) s += c.nodeValue;
+    else if (c.nodeType === 1) {
+      if (c.namespaceURI === NS_ODF.text && c.localName === 's') s += ' '.repeat(Number(c.getAttributeNS(NS_ODF.text, 'c')) || 1);
+      else if (c.namespaceURI === NS_ODF.text && (c.localName === 'tab' || c.localName === 'line-break')) s += ' ';
+      else if (c.namespaceURI === NS_ODF.text && (c.localName === 'p' || c.localName === 'h')) continue; // nested: counted on its own
+      else s += odfText(c);
+    }
+  }
+  return s;
+}
+const odfParas = (root, skip) => [...root.getElementsByTagNameNS(NS_ODF.text, '*')]
+  .filter(el => (el.localName === 'p' || el.localName === 'h') && !(skip && skip.contains(el)))
+  .map(el => ({ text: odfText(el).replace(/\s+/g, ' ').trim(), heading: el.localName === 'h' }))
+  .filter(p => p.text);
+
+async function parseOdf(file, ext) {
+  await loadScript(JSZIP_URL);
+  let zip, xml;
+  try {
+    zip = await window.JSZip.loadAsync(file);
+    xml = zip.file('content.xml') && await zip.file('content.xml').async('string');
+  } catch (e) { /* handled below */ }
+  if (!xml) throw new GenError('format', `${file.name}：OpenDocument ファイルとして読めませんでした。`);
+  const doc = parseXml(xml);
+  if (ext === 'odt') return textSource(file.name, odfParas(doc));
+
+  const pages = [...doc.getElementsByTagNameNS(NS_ODF.draw, 'page')];
+  const mediaUse = {};
+  const slides = pages.map((pg, i) => {
+    const notesEl = pg.getElementsByTagNameNS(NS_ODF.pres, 'notes')[0];
+    const inNotes = el => notesEl && notesEl.contains(el);
+    let title = '';
+    for (const f of pg.getElementsByTagNameNS(NS_ODF.draw, 'frame')) {
+      if (!inNotes(f) && f.getAttributeNS(NS_ODF.pres, 'class') === 'title') { title = odfParas(f).map(p => p.text).join(' '); break; }
+    }
+    const own = odfParas(pg, notesEl).map(p => p.text);
+    const notes = notesEl ? odfParas(notesEl).map(p => p.text) : [];
+    const imagePaths = [...pg.getElementsByTagNameNS(NS_ODF.draw, 'image')]
+      .filter(im => !inNotes(im)).map(im => im.getAttributeNS(NS_ODF.xlink, 'href') || '').filter(h => h && !/^[a-z]+:/i.test(h));
+    imagePaths.forEach(p => { mediaUse[p] = (mediaUse[p] || 0) + 1; });
+    return { n: i + 1, title, lines: own, extra: notes.length ? ['[発表者ノート] ' + notes.join(' / ')] : [], imagePaths };
+  });
+  let budget = 120;
+  for (const slide of slides) {
+    slide.images = [];
+    const cands = [];
+    for (const p of slide.imagePaths) {
+      if (mediaUse[p] >= 3 || !/\.(png|jpe?g|gif|bmp|webp)$/i.test(p) || !zip.file(p)) continue;
+      const bytes = await zip.file(p).async('uint8array');
+      if (bytes.length >= 15000) cands.push(bytes);
+    }
+    cands.sort((a, b) => b.length - a.length);
+    for (const bytes of cands.slice(0, 3)) {
+      if (budget <= 0) break;
+      try { slide.images.push(await toJpegBase64(new Blob([bytes]))); budget--; } catch (e) { /* skip */ }
+    }
+    delete slide.imagePaths;
+  }
+  if (!slides.some(s => s.lines.length || s.images.length)) throw new GenError('empty', `${file.name}：文字が見つかりませんでした。`);
+  return { name: file.name, kind: 'pptx', unitLabel: 'スライド', unitCount: slides.length, slides };
 }
 
 async function parsePdf(file) {
@@ -389,7 +488,8 @@ export function cleanExam(raw, sources) {
   const parts = coverage && Array.isArray(raw.parts) ? raw.parts.filter(p => p && Number.isInteger(p.file) && sources[p.file] &&
     Number.isInteger(p.from) && Number.isInteger(p.to) && Number.isInteger(p.section) && p.section >= -1 && p.section < sections.length)
     .map(p => ({ file: p.file, from: Math.max(1, p.from), to: Math.min(sources[p.file].unitCount, p.to), section: p.section })).filter(p => p.from <= p.to) : [];
-  return { coverage, sections, parts, notes: String((raw && raw.notes) || '').trim().slice(0, 600) };
+  const styles = (Array.isArray(raw && raw.styles) ? raw.styles : []).map(x => String(x || '').trim().slice(0, 120)).filter(Boolean).slice(0, 6);
+  return { coverage, sections, parts, styles, notes: String((raw && raw.notes) || '').trim().slice(0, 600) };
 }
 
 const weightOf = x => x.mcq + x.tf + x.short;
@@ -458,11 +558,16 @@ export function examPlan(exam, sources, opts, maxPerCall) {
 }
 
 function examLines(exam, job) {
-  if (!exam || !exam.sections.length) return '';
+  if (!exam) return '';
+  const styles = exam.styles && exam.styles.length
+    ? `\nThe past exam questions test these kinds of points, most common first: ${exam.styles.join('; ')}. Write most questions as these kinds, and avoid kinds of question that the past papers never use.`
+    : '';
+  if (!exam.sections.length) return styles;
   const kinds = x => [x.mcq && `multiple-choice ${x.mcq}`, x.tf && `true/false ${x.tf}`, x.short && `short-answer ${x.short}`].filter(Boolean).join(', ');
   let out = '\nExam outline (read from the exam information; numbers are marks or question counts): ' +
     exam.sections.map((x, k) => `${k + 1}. ${x.title}${kinds(x) ? ` (${kinds(x)})` : ''}`).join('; ') + '.';
   if (exam.notes) out += `\nFormat notes: ${exam.notes}`;
+  out += styles;
   if (exam.coverage) {
     out += job.section !== null && job.section !== undefined && exam.sections[job.section]
       ? `\nThis range belongs to "${exam.sections[job.section].title}". Write questions only on what that part of the exam covers.`
@@ -756,6 +861,7 @@ function examSummary(exam, shaped, perJob, plan) {
   if (!exam) return null;
   return {
     coverage: exam.coverage,
+    styles: exam.styles || [],
     sections: exam.sections.map((x, k) => ({ ...x, made: plan.reduce((n, s, j) => n + (s.job.section === k ? perJob[j] || 0 : 0), 0) })),
     skipped: shaped.skipped,
     missing: shaped.missing,
